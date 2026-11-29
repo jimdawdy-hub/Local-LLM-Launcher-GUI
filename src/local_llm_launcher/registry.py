@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .engines import llamacpp, mtp, sglang, tgi, vllm_backends, vllm_docker, vllm_native
+from .engines import exllamav3, llamacpp, mtp, sglang, tgi, vllm_backends, vllm_docker, vllm_native
 from .engines.base import LocalServer
 from . import catalog
 
@@ -38,11 +38,11 @@ def find_free_port(preferred: int, max_tries: int = 100,
 
 def _watchdog_minutes(engine_mode: str, config: Dict[str, Any]) -> int:
     """The freeze watchdog covers llama.cpp only (vLLM has no /slots)."""
-    if engine_mode != "llamacpp":
+    if engine_mode not in catalog.GGUF_ENGINES:
         return 0
     value = config.get("watchdog_minutes")
     if value is None:
-        value = catalog.defaults("llamacpp").get("watchdog_minutes", 0)
+        value = catalog.defaults(engine_mode).get("watchdog_minutes", 0)
     return max(int(value), 0)
 
 
@@ -88,13 +88,22 @@ class ServerManager:
     # ------------------------------------------------------------------- launch
 
     def build_spec(self, engine_mode: str, model: Dict[str, Any], config: Dict[str, Any],
-                   llamacpp_binary: Optional[str] = None, vllm_binary: Optional[str] = None) -> Dict[str, Any]:
+                   llamacpp_binary: Optional[str] = None, vllm_binary: Optional[str] = None,
+                   *, ikllama_binary: Optional[str] = None, tabbyapi_path: Optional[str] = None) -> Dict[str, Any]:
         if engine_mode == "vllm-native":
             return vllm_native.build(model, config, binary=vllm_binary or "vllm")
         if engine_mode == "vllm-docker":
             return vllm_docker.build(model, config)
         if engine_mode == "llamacpp":
             return llamacpp.build(model, config, binary=llamacpp_binary or "llama-server")
+        if engine_mode == "ikllama":
+            if not ikllama_binary:
+                raise ValueError("Select an ik_llama.cpp binary in Settings.")
+            return llamacpp.build(model, config, binary=ikllama_binary, engine=engine_mode)
+        if engine_mode == "exllamav3":
+            if not tabbyapi_path:
+                raise ValueError("Select an installed TabbyAPI checkout in Settings.")
+            return exllamav3.build(model, config, tabbyapi_path)
         if engine_mode == "sglang":
             return sglang.build(model, config)
         if engine_mode == "tgi":
@@ -103,18 +112,20 @@ class ServerManager:
 
     def launch(self, engine_mode: str, model: Dict[str, Any], config: Dict[str, Any],
                llamacpp_binary: Optional[str] = None, vllm_binary: Optional[str] = None,
-               hardware: Optional[Dict[str, Any]] = None) -> LocalServer:
+               hardware: Optional[Dict[str, Any]] = None, *, ikllama_binary: Optional[str] = None,
+               tabbyapi_path: Optional[str] = None) -> LocalServer:
         # Validate before taking the lock: probing the vLLM runtime can take many
         # seconds, and status polling, logs and stop all need this lock.
         vllm_backends.validate(engine_mode, model, config, hardware, vllm_binary or "vllm")
         config = dict(config)
-        if engine_mode == "llamacpp" and model.get("gguf_files"):
+        if engine_mode in catalog.GGUF_ENGINES and model.get("gguf_files"):
             selected_path = llamacpp.pick_gguf_path(model, config)
             config["gguf_file"] = next(f["filename"] for f in model["gguf_files"]
                                        if f["path"] == selected_path)
-        if config.get("use_mtp") and engine_mode in ("llamacpp", "vllm-native", "vllm-docker"):
+        if config.get("use_mtp") and engine_mode in (*catalog.GGUF_ENGINES, "vllm-native", "vllm-docker"):
             decision = mtp.resolve(engine_mode, model, config, vllm_binary=vllm_binary or "vllm",
-                                   llama_binary=llamacpp_binary or "llama-server")
+                                   llama_binary=(ikllama_binary if engine_mode == "ikllama"
+                                                 else llamacpp_binary or "llama-server"))
             if decision["level"] == "red":
                 raise ValueError(decision["message"])
             config["_mtp_args"] = decision["args"]
@@ -127,7 +138,12 @@ class ServerManager:
                         if s.server_id in self._stopping or s.is_running()}
             config["port"] = find_free_port(int(config.get("port", default_port)),
                                             reserved=reserved)
-            spec = self.build_spec(engine_mode, model, config, llamacpp_binary, vllm_binary)
+            if engine_mode == "ikllama":
+                spec = self.build_spec(engine_mode, model, config, ikllama_binary=ikllama_binary)
+            elif engine_mode == "exllamav3":
+                spec = self.build_spec(engine_mode, model, config, tabbyapi_path=tabbyapi_path)
+            else:
+                spec = self.build_spec(engine_mode, model, config, llamacpp_binary, vllm_binary)
             srv = LocalServer(
                 server_id=uuid.uuid4().hex[:12],
                 engine=engine_mode,
@@ -140,6 +156,7 @@ class ServerManager:
                 env_file=spec.get("env_file"),
                 watchdog_minutes=_watchdog_minutes(engine_mode, config),
                 config=config,
+                cwd=spec.get("cwd"),
             )
             started = srv.start()
             if not started:

@@ -12,6 +12,7 @@ import platform
 import shutil
 import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import psutil
@@ -41,6 +42,8 @@ class EngineAvailability:
     llamacpp_path: Optional[str]
     sglang: bool
     tgi: bool = False
+    ikllama_path: Optional[str] = None
+    tabbyapi_path: Optional[str] = None
 
 
 @dataclass
@@ -241,7 +244,42 @@ def find_llamacpp(extra_path: Optional[str] = None) -> Optional[str]:
     return None
 
 
-def detect_hardware(llamacpp_hint: Optional[str] = None, vllm_hint: Optional[str] = None) -> Hardware:
+def find_ikllama(path: Optional[str] = None) -> Optional[str]:
+    if path:
+        return shutil.which(os.path.expanduser(path))
+    if binary := shutil.which("ik-llama-server") or shutil.which("ik_llama-server"):
+        return binary
+    home = Path.home()
+    projects = home / "Projects"
+    roots = [projects / "ik_llama.cpp", home / "ik_llama.cpp",
+             *sorted(projects.glob("ik_llama.cpp-*"), reverse=True),
+             home / ".local/opt/ik_llama.cpp"]
+    return next((exe for root in roots for relative in
+                 ("build-cuda/bin/llama-server", "build/bin/llama-server", "bin/llama-server")
+                 if (exe := shutil.which(str(root / relative)))), None)
+
+
+def tabbyapi_python(root: Path) -> Optional[Path]:
+    if not (root / "main.py").is_file():
+        return None
+    for name in ("venv", ".venv"):
+        for launcher in ("bin/python", "Scripts/python.exe"):
+            interpreter = root / name / launcher
+            if interpreter.is_file() and os.access(interpreter, os.X_OK):
+                return interpreter
+    return None
+
+
+def find_tabbyapi(path: Optional[str] = None) -> Optional[str]:
+    home = Path.home()
+    roots = [Path(path).expanduser()] if path else [
+        parent / name for parent in (home / "Projects", home) for name in ("tabbyAPI", "tabbyapi")
+    ]
+    return next((str(root.absolute()) for root in roots if tabbyapi_python(root)), None)
+
+
+def detect_hardware(llamacpp_hint: Optional[str] = None, vllm_hint: Optional[str] = None,
+                    ikllama_hint: Optional[str] = None, tabbyapi_hint: Optional[str] = None) -> Hardware:
     """Detect everything. Must never raise — degrade gracefully on any failure."""
     notes: List[str] = []
     try:
@@ -269,6 +307,8 @@ def detect_hardware(llamacpp_hint: Optional[str] = None, vllm_hint: Optional[str
         llamacpp_path=find_llamacpp(llamacpp_hint),
         sglang=_sglang_available(),
         tgi=_tgi_available(),
+        ikllama_path=find_ikllama(ikllama_hint),
+        tabbyapi_path=find_tabbyapi(tabbyapi_hint),
     )
     if apple and (engines.vllm_native or engines.vllm_docker):
         notes.append("vLLM has no Apple Silicon GPU support — llama.cpp is recommended here.")

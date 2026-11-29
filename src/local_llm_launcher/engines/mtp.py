@@ -358,6 +358,34 @@ def resolve(mode, model, config, *, vllm_binary='vllm', llama_binary=None, wait=
     if mode.startswith('vllm'):
         from . import vllm_capabilities
         return vllm(mode, model, config, vllm_capabilities.probe(mode, vllm_binary, wait=wait))
+    if mode == 'ikllama':
+        from .. import cli_options
+        from .llamacpp import pick_gguf_path
+
+        n_max = _draft_max(config)
+        if n_max is None:
+            return _result('red', 'Set MTP draft length to a whole number from 1 to 16.')
+        if model.get('format') != 'gguf' and not model.get('gguf_files'):
+            return _result('red', 'ik_llama.cpp MTP requires a GGUF model.')
+        path = pick_gguf_path(model, config)
+        try:
+            arch, embedded = _gguf_mtp_layers(path)
+            raw = shlex.split(str(config.get('extra_args') or ''))
+        except (OSError, ValueError, struct.error, UnicodeError, MemoryError, RecursionError, OverflowError):
+            return _result('red', 'Could not read the GGUF MTP metadata or parse the extra flags.')
+        head = None if embedded else _sidecar(model, path, arch)
+        if not embedded and not head and not config.get('spec_draft_model'):
+            return _result('red', 'The selected GGUF has no MTP layers or matching MTP head.')
+        options = cli_options.installed_options(mode, llama_binary)
+        spec_type = next((option for option in options if option['flag'] == '--spec-type'), {})
+        if not spec_type or not spec_type['argument'].startswith('SPEC'):
+            return _result('red', 'This ik_llama.cpp binary does not advertise the canonical --spec-type syntax.')
+        args = [] if any(token.split('=', 1)[0] == '--spec-type' for token in raw) else [
+            '--spec-type', f'mtp:n_max={n_max},p_min=0.0'
+        ]
+        if head and not config.get('spec_draft_model') and not {'-md', '--model-draft'}.intersection(raw):
+            args += ['--model-draft', head]
+        return _result('green', f'Uses ik_llama.cpp MTP with up to {n_max} draft tokens.', args)
     from .. import hardware
     capabilities = hardware.llama_capabilities(llama_binary) if llama_binary else {}
     return llamacpp(model, config, capabilities)

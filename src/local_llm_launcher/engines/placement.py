@@ -2,6 +2,7 @@
 import math
 import re
 from .. import hardware
+from ..catalog import GGUF_ENGINES
 
 
 _GPU_ITEM = re.compile(r'[0-9]+|(?:GPU|MIG)-[0-9A-Za-z/-]+')  # nvidia-smi number or CUDA UUID
@@ -42,10 +43,13 @@ def validate(engine, config, numa=None):
             raise ValueError('Memory interleaving requires Linux and numactl installed on PATH.')
     if engine.startswith('vllm') or engine in ('sglang', 'tgi'):
         normalize_device_ids(config.get('device_ids'))
-    if engine != 'llamacpp':
+    if engine not in GGUF_ENGINES:
         return
     mode = config.get('split_mode') or 'layer'
-    if mode not in ('layer', 'row', 'none', 'tensor'):
+    if engine == 'ikllama':
+        if mode not in ('layer', 'graph', 'none'):
+            raise ValueError('Choose layer, graph, or none for the ik_llama.cpp GPU split style.')
+    elif mode not in ('layer', 'row', 'none', 'tensor'):
         raise ValueError('Choose layer, row, none, or tensor for the GPU split style.')
     devices = str(config.get('device') or '').split(',') if config.get('device') else []
     if devices and (any(not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', d) for d in devices) or len(set(devices)) != len(devices)):

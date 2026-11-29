@@ -7,7 +7,7 @@ from typing import Any, Dict
 from ._args import build_args_and_env
 from .mtp import is_head
 from .placement import validate, wrap
-from .. import hardware
+from .. import catalog, cli_options, hardware
 
 
 def is_mmproj(name: str) -> bool:
@@ -45,21 +45,33 @@ def unsupported_server_options(config: Dict[str, Any], binary: str) -> Dict[str,
     return messages
 
 
-def build(model: Dict[str, Any], config: Dict[str, Any], binary: str = "llama-server") -> Dict[str, Any]:
+def build(model: Dict[str, Any], config: Dict[str, Any], binary: str = "llama-server",
+          engine: str = "llamacpp") -> Dict[str, Any]:
     if "context_shift" in config and "ctx_shift" not in config:
         config = {**config, "ctx_shift": config["context_shift"]}
-    validate('llamacpp', config)
+    validate(engine, config)
     unsupported = unsupported_server_options(config, binary)
     if unsupported:
         raise ValueError(' '.join(unsupported.values()))
     if config.get("cuda_allreduce") not in (None, "nccl", "internal"):
         raise ValueError("CUDA AllReduce must be automatic, nccl, or internal")
     cfg = {k: v for k, v in config.items() if k not in ("gguf_file", "host", "context_shift")}
+    if engine == "ikllama":
+        if model.get("format") != "gguf" and not model.get("gguf_files"):
+            raise ValueError("ik_llama.cpp requires a GGUF model.")
+        if isinstance(cfg.get("ctx_shift"), bool):
+            cfg["ctx_shift"] = "on" if cfg["ctx_shift"] else "off"
+        known = {option["flag"] for option in cli_options.installed_options(engine, binary)}
+        unsupported = [flag["flag"] for flag in catalog.load_catalog(engine)["flags"]
+                       if flag.get("flag") and cfg.get(flag["key"]) not in (None, "", False)
+                       and known and flag["flag"] not in known]
+        if unsupported:
+            raise ValueError("The selected ik_llama.cpp build does not advertise: " + ", ".join(unsupported))
     loading = []
     if (cfg.get("no_mmap") or cfg.get("mlock")) and hardware.llama_capabilities(binary)["load_mode"]:
         no_mmap, mlock = cfg.pop("no_mmap", False), cfg.pop("mlock", False)
         loading = ["--load-mode", "mlock" if no_mmap and mlock else "none" if no_mmap else "mmap+mlock"]
-    flags, env, extra = build_args_and_env("llamacpp", cfg)
+    flags, env, extra = build_args_and_env(engine, cfg)
     # Match nvidia-smi's PCI bus ordering so CUDA0, CUDA1, ... correspond to GPU 0, GPU 1, ...
     env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
     port = int(config.get("port", 8080))

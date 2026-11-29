@@ -32,8 +32,8 @@ def build_args_and_env(engine: str, config: Dict[str, Any]) -> Tuple[List[str], 
             if key == "extra_args":
                 try:
                     extra = shlex.split(str(value))
-                except ValueError:
-                    extra = []
+                except ValueError as exc:
+                    raise ValueError(f"Invalid quoting in extra CLI flags: {exc}") from exc
             elif spec.get("env_var"):
                 env[spec["env_var"]] = str(value)
             continue

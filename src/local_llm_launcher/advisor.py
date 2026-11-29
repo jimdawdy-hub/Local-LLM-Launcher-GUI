@@ -886,7 +886,7 @@ def advise(engine: str, model: Dict[str, Any], config: Dict[str, Any], hw: Dict[
     """Rate a launch configuration. Returns overall fit, memory budget, per-flag ratings."""
     validate(engine, config, hw.get("numa"))
     cfg = _merged_config(engine, config)
-    if engine == "llamacpp" and config.get("parallel") is None:
+    if engine in catalog.GGUF_ENGINES and config.get("parallel") is None:
         # The launcher sends only settings the user set; llama-server then opens its
         # own default number of slots, not the catalog's displayed 1.
         cfg["parallel"] = None
@@ -894,8 +894,8 @@ def advise(engine: str, model: Dict[str, Any], config: Dict[str, Any], hw: Dict[
 
     if engine == "vllm":
         budget = _advise_vllm(model, cfg, hw, rep)
-    elif engine == "llamacpp":
-        binary = hw.get("engines", {}).get("llamacpp_path") or "llama-server"
+    elif engine in catalog.GGUF_ENGINES:
+        binary = hw.get("engines", {}).get(f"{engine}_path") or "llama-server"
         for key, message in unsupported_server_options(config, binary).items():
             rep.flag(key, RED, message)
             rep.blockers.append(message)
@@ -904,10 +904,17 @@ def advise(engine: str, model: Dict[str, Any], config: Dict[str, Any], hw: Dict[
         budget = _advise_sglang(model, cfg, hw, rep)
     elif engine == "tgi":
         budget = _advise_tgi(model, cfg, hw, rep)
+    elif engine == "exllamav3":
+        if model.get("format") != "safetensors" or str(model.get("quant") or "").lower() == "exl2":
+            rep.blockers.append("ExLlamaV3 requires supported safetensors weights, such as an EXL3 checkpoint.")
+        budget = {"needed_gb": round((model.get("size_bytes") or 0) / GB, 2),
+                  "available_gb": round(sum(g.get("vram_free_mb", g.get("vram_total_mb", 0))
+                                            for g in hw.get("gpus", [])) / 1024, 2),
+                  "basis": "model weights and available VRAM"}
     else:
         raise ValueError(f"Unknown engine '{engine}'")
 
-    custom = bool(config.get("extra_args")) or (engine == "vllm" and bool(config.get("kv_offloading_size"))) or (engine == "llamacpp" and (
+    custom = bool(config.get("extra_args")) or (engine == "vllm" and bool(config.get("kv_offloading_size"))) or engine in ("ikllama", "exllamav3") or (engine == "llamacpp" and (
         any(config.get(k) is not None for k in ("device", "tensor_split", "main_gpu"))
         or config.get("split_mode") in ("none", "row", "tensor")
         or config.get("cpu_moe") or (config.get("n_cpu_moe") or 0) > 0
@@ -998,7 +1005,10 @@ def advise(engine: str, model: Dict[str, Any], config: Dict[str, Any], hw: Dict[
         overall = {"level": level, "headline": head, "details": details, "override": level == RED}
 
     if custom and not rep.blockers:
-        overall = {"level": YELLOW, "headline": "Memory fit is unknown with custom placement or raw flags. Check engine logs and each card's memory during loading.", "details": overall.get("details", [])}
+        headline = ("Memory fit depends on the engine's cache and per-GPU allocations. Check the server logs during loading."
+                    if engine in ("ikllama", "exllamav3") else
+                    "Memory fit is unknown with custom placement or raw flags. Check engine logs and each card's memory during loading.")
+        overall = {"level": YELLOW, "headline": headline, "details": overall.get("details", [])}
         budget["fit_unknown"] = True
         budget["basis"] += "; baseline only, not a per-device prediction"
         pct = None
@@ -1099,6 +1109,12 @@ def presets(engine: str, model: Dict[str, Any], hw: Dict[str, Any]) -> List[Dict
         out.append({"name": "Safe (recommended)", "config": {
             "cuda_memory_fraction": 0.85, "max_total_tokens": 4096, "max_input_tokens": 3072},
             "description": "A modest context with room for the reply."})
+    elif engine == "exllamav3":
+        out.append({"name": "4K context", "config": {"max_seq_len": 4096},
+                    "description": "Start with a 4,096-token window."})
+    elif engine == "ikllama":
+        out.append({"name": "Layer split", "config": {"ctx_size": 8192, "split_mode": "layer"},
+                    "description": "Use whole-layer placement and an 8,192-token window."})
     else:
         out.append({"name": "Safe (recommended)", "config": {
             "ctx_size": 8192, "flash_attn": "auto", "jinja": True},

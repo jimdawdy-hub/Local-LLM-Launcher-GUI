@@ -62,13 +62,18 @@ def test_engine_versions_endpoint_passes_detected_paths(monkeypatch):
 
     captured = {}
 
-    def get_versions(llama_binary, vllm_binary):
-        captured.update(llama=llama_binary, vllm=vllm_binary)
+    def get_versions(llama_binary, vllm_binary, *, ik_binary, tabbyapi_path):
+        captured.update(llama=llama_binary, vllm=vllm_binary, ik=ik_binary, tabby=tabbyapi_path)
         return {"llamacpp": {"installed": "0.7.0", "latest": "0.7.0"}}
 
-    monkeypatch.setattr(api, "get_hardware", lambda: {"engines": {"llamacpp_path": "/bin/llama-server"}})
+    monkeypatch.setattr(api, "get_hardware", lambda: {"engines": {
+        "llamacpp_path": "/bin/llama-server", "ikllama_path": "/opt/ik/bin/llama-server",
+        "tabbyapi_path": "/opt/tabbyAPI",
+    }})
     monkeypatch.setattr(api.engine_versions, "get_versions", get_versions)
     response = TestClient(create_app(), base_url="http://127.0.0.1").get("/api/engine-versions")
     assert response.status_code == 200
     assert response.json()["llamacpp"] == {"installed": "0.7.0", "latest": "0.7.0"}
     assert captured["llama"] == "/bin/llama-server"
+    assert captured["ik"] == "/opt/ik/bin/llama-server"
+    assert captured["tabby"] == "/opt/tabbyAPI"

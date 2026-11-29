@@ -57,6 +57,14 @@ the error into something you can actually act on.
    - **[vLLM](https://docs.vllm.ai)** — faster for NVIDIA GPUs, uses
      HuggingFace-format models. Install via `pip install vllm` or use their
      Docker image.
+   - **[ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp)** — a GGUF engine
+     with its own split and speculative-decoding options. If it isn't found
+     automatically, set its `llama-server` path in **Settings → ik_llama.cpp location**.
+   - **[ExLlamaV3 via TabbyAPI](https://github.com/theroyallab/tabbyAPI)** — serves
+     safetensors models such as EXL3 checkpoints. Point **Settings → ExLlamaV3 via
+     TabbyAPI** at a checkout with its Python environment set up. The launcher
+     finds models in the checkout's `models` directory and the Hugging Face cache.
+     Launcher-managed TabbyAPI listens on loopback and supports the launcher chat.
    - **[SGLang](https://github.com/sgl-project/sglang)** — high-performance
      serving with RadixAttention prefix caching and structured generation.
      Great for agents and repeated prompts. Version 0.5.22 requires Python 3.11
@@ -76,6 +84,13 @@ The Dashboard reads each installed engine's version and checks GitHub's latest
 stable release. llama.cpp nightly builds include a separate build number, which
 may advance between stable releases. If GitHub is unavailable, the installed
 version still appears.
+
+In **Launch → Advanced settings**, search for an upstream CLI option and add it
+to **Extra raw flags**. Enter any arguments in that field. llama.cpp,
+ik_llama.cpp, and native vLLM use their executable's advertised options when
+help is available. The picker also includes references from llama.cpp b12843,
+ik_llama.cpp c9643ae, and vLLM 0.34.0. For Docker vLLM, check the reference against
+your image tag.
 
 ## Getting it running
 

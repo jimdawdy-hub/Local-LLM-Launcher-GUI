@@ -240,6 +240,28 @@ def scan_gguf_folder(folder: Union[str, Path]) -> List[LocalModel]:
     return models
 
 
+def scan_tabby_models(root: Path) -> List[LocalModel]:
+    """Find standalone safetensors layouts under TabbyAPI's models directory."""
+    if not root.is_dir():
+        return []
+    models = []
+    for directory in sorted(root.iterdir()):
+        config = _read_config(directory)
+        if not config:
+            continue
+        weights = _loaded_weights(directory, list(directory.glob("*.safetensors")))
+        size = sum(_file_size(path) for path in weights)
+        if not size:
+            continue
+        quantization = config.get("quantization_config")
+        quant = quantization.get("quant_method") if isinstance(quantization, dict) else None
+        models.append(LocalModel(repo_id=f"tabby/{directory.name}", path=str(directory),
+                                 format="safetensors", size_bytes=size, source="folder",
+                                 config=config, quant=quant, param_count_b=guess_param_count_b(directory.name),
+                                 multimodal=is_multimodal_config(config)))
+    return models
+
+
 def list_installed(extra_gguf_folders: Optional[List[str]] = None) -> List[LocalModel]:
     models = scan_hf_cache()
     for folder in extra_gguf_folders or []:

@@ -12,13 +12,34 @@ from functools import lru_cache
 from importlib import resources
 from typing import Any, Dict
 
-ENGINES = ("vllm", "llamacpp", "sglang", "tgi")
+GGUF_ENGINES = ("llamacpp", "ikllama")
+ENGINES = ("vllm", *GGUF_ENGINES, "sglang", "tgi", "exllamav3")
+
+_IK_UNSUPPORTED = {"cache_reuse", "cuda_allreduce", "no_mmproj", "slots", "lazy_mode",
+                   "n_cpu_ffn", "moe_cache_mib", "spec_draft_n_max", "spec_draft_n_min",
+                   "spec_draft_p_min", "no_kv_offload"}
+_IK_OVERRIDES = {
+    "n_gpu_layers": {"flag": "--gpu-layers"},
+    "split_mode": {"choices": [None, "layer", "graph", "none"],
+                   "help": "Distribute whole layers, split the computation graph, or use one GPU."},
+    "ctx_shift": {"type": "choice", "default": None, "choices": [None, "on", "off", "auto"]},
+    "spec_draft_model": {"flag": "--model-draft"},
+    "spec_draft_ngl": {"flag": "--gpu-layers-draft"},
+}
 
 
 @lru_cache(maxsize=None)
 def load_catalog(engine: str) -> Dict[str, Any]:
     if engine not in ENGINES:
         raise ValueError(f"Unknown engine '{engine}'. Expected one of {ENGINES}.")
+    if engine == "ikllama":
+        base = load_catalog("llamacpp")
+        flags = [{**flag, **_IK_OVERRIDES.get(flag["key"], {})}
+                 for flag in base["flags"] if flag["key"] not in _IK_UNSUPPORTED]
+        for flag in flags:
+            if flag["key"] == "ctx_shift":
+                flag.pop("negative_flag", None)
+        return {**base, "engine": engine, "flags": flags}
     path = resources.files("local_llm_launcher.data") / f"flags_{engine}.json"
     return json.loads(path.read_text())
 

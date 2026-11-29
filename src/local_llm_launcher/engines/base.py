@@ -40,6 +40,7 @@ class LocalServer:
         config: Optional[Dict[str, Any]] = None,
         config_save_error: Optional[str] = None,
         load_status: str = "unknown",
+        cwd: Optional[str] = None,
     ) -> None:
         self.config, sanitization_error = catalog.safe_launch_config(engine, config) if config is not None else (None, None)
         self.config_save_error = config_save_error or sanitization_error
@@ -48,6 +49,7 @@ class LocalServer:
         self.engine = engine
         self.model_label = model_label
         self.port = port
+        self.cwd = cwd
         self.argv = argv
         self.env = env
         self.container_name = container_name
@@ -87,6 +89,7 @@ class LocalServer:
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
                 env=env,
+                cwd=self.cwd,
                 start_new_session=True,  # isolate from our Ctrl+C / signals
             )
             log_handle.close()  # child keeps its own descriptor

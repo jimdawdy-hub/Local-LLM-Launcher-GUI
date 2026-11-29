@@ -30,6 +30,8 @@ export default function Settings({ hardware, notify }) {
   const [clearToken, setClearToken] = useState(false)
   const [folders, setFolders] = useState('')
   const [llamaPath, setLlamaPath] = useState('')
+  const [ikPath, setIkPath] = useState('')
+  const [tabbyPath, setTabbyPath] = useState('')
   const [vllmPath, setVllmPath] = useState('')
   const [checks, setChecks] = useState({})
   const [checking, setChecking] = useState(null)
@@ -41,13 +43,15 @@ export default function Settings({ hardware, notify }) {
   const updateGeneration = useRef(0)
   const startingUpdate = useRef(false)
   const observedBuild = useRef(null)
-  const pathEdits = useRef({ llamacpp: 0, vllm: 0 })
+  const pathEdits = useRef({ llamacpp: 0, vllm: 0, ikllama: 0, tabbyapi: 0 })
 
   useEffect(() => {
     api.settings().then((s) => {
       setSettings(s)
       setFolders((s.gguf_folders ?? []).join('\n'))
       if (!pathEdits.current.llamacpp) setLlamaPath(s.llamacpp_path ?? '')
+      if (!pathEdits.current.ikllama) setIkPath(s.ikllama_path ?? '')
+      if (!pathEdits.current.tabbyapi) setTabbyPath(s.tabbyapi_path ?? '')
       if (!pathEdits.current.vllm) setVllmPath(s.vllm_path ?? '')
       setLanAccess(!!s.lan_access)
     }).catch(() => setSettings({}))
@@ -125,6 +129,8 @@ export default function Settings({ hardware, notify }) {
         ...(clearToken ? { hf_token: null } : token ? { hf_token: token } : {}),
         gguf_folders: folders.split('\n').map((f) => f.trim()).filter(Boolean),
         llamacpp_path: llamaPath || null,
+        ikllama_path: ikPath.trim() || null,
+        tabbyapi_path: tabbyPath.trim() || null,
         vllm_path: vllmPath || null,
         lan_access: lanAccess,
       })
@@ -202,6 +208,28 @@ export default function Settings({ hardware, notify }) {
               style={{ width: '100%', maxWidth: 560, fontFamily: 'var(--font-mono)', fontSize: 12.5 }} />
           </div>
 
+          <div>
+            <h3>ik_llama.cpp location</h3>
+            <p className="small muted">
+              {hardware?.engines?.ikllama_path
+                ? <>Found at <code className="mono">{hardware.engines.ikllama_path}</code>.</>
+                : 'Enter the path to the llama-server executable from your ik_llama.cpp build.'}
+            </p>
+            <input aria-label="ik_llama.cpp location" value={ikPath}
+              onChange={(e) => { pathEdits.current.ikllama++; setIkPath(e.target.value) }}
+              placeholder="/path/to/ik_llama.cpp/build/bin/llama-server" style={{ width: '100%', maxWidth: 560 }} />
+          </div>
+          <div>
+            <h3>ExLlamaV3 via TabbyAPI</h3>
+            <p className="small muted">
+              {hardware?.engines?.tabbyapi_path
+                ? <>Found at <code className="mono">{hardware.engines.tabbyapi_path}</code>.</>
+                : <>Enter the folder of an installed <a href="https://github.com/theroyallab/tabbyAPI" target="_blank" rel="noreferrer">TabbyAPI</a> checkout.</>}
+            </p>
+            <input aria-label="TabbyAPI location" value={tabbyPath}
+              onChange={(e) => { pathEdits.current.tabbyapi++; setTabbyPath(e.target.value) }}
+              placeholder="/path/to/tabbyAPI" style={{ width: '100%', maxWidth: 560 }} />
+          </div>
           <div>
             <h3>Native vLLM location</h3>
             <p className="small muted">Optional path to the vllm executable. Managed source builds fill this in; Docker launches use their existing image.</p>

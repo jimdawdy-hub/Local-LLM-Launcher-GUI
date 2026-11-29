@@ -62,7 +62,8 @@ def _llama_version(binary: str | None) -> str | None:
     match = re.search(r"version:\s*([^\s]+)(?:\s*\(build\s*(\d+))?", output)
     if not match:
         return None
-    return f"{match[1]} (build {match[2]})" if match[2] else match[1]
+    commit = re.search(r"version:\s*\d+\s+\(([0-9a-f]+)\)", output)
+    return f"{match[1]} (build {match[2]})" if match[2] else commit[1] if commit else match[1]
 
 
 def _docker_tag(image: str) -> str | None:
@@ -104,11 +105,15 @@ def _latest_versions() -> dict[str, str | None]:
         return dict(latest)
 
 
-def get_versions(llama_binary: str | None = None, vllm_binary: str | None = None) -> dict:
+def get_versions(llama_binary: str | None = None, vllm_binary: str | None = None, *,
+                 ik_binary: str | None = None, tabbyapi_path: str | None = None) -> dict:
     native_vllm = vllm_binary or shutil.which("vllm")
     latest = _latest_versions()
     return {
         "llamacpp": {"installed": _llama_version(llama_binary), "latest": latest.get("llamacpp")},
+        "ikllama": {"installed": _llama_version(ik_binary), "latest": None},
+        "exllamav3": {"installed": _run(["git", "-C", tabbyapi_path, "rev-parse", "--short", "HEAD"])
+                      or None if tabbyapi_path else None, "latest": None},
         "vllm": {"installed": _python_package_version("vllm", native_vllm) if native_vllm else None,
                  "latest": latest.get("vllm")},
         "vllm_docker": {"installed": _docker_tag(vllm_docker.IMAGE), "latest": latest.get("vllm")},

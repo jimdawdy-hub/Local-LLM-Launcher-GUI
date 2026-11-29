@@ -1,0 +1,11 @@
+{
+  "engine": "exllamav3",
+  "flags": [
+    {"key": "port", "flag": "--port", "type": "int", "default": 5000, "min": 1, "max": 65535, "category": "api", "label": "Port", "help": "The loopback port for the OpenAI-compatible API."},
+    {"key": "max_seq_len", "flag": "--max-seq-len", "type": "int", "default": null, "min": -1, "category": "essential", "label": "Context tokens", "help": "Maximum sequence length. Use -1 to follow the model."},
+    {"key": "cache_size", "flag": "--cache-size", "type": "int", "default": null, "min": 256, "step": 256, "category": "performance", "label": "Cache tokens", "help": "Must be a multiple of 256 and at least as large as the context."},
+    {"key": "cache_mode", "flag": "--cache-mode", "type": "string", "default": null, "category": "performance", "label": "Cache precision", "help": "Use FP16, Q4, Q6, Q8, or bit widths for K,V such as 8,4."},
+    {"key": "tensor_parallel", "flag": "--tensor-parallel", "type": "choice", "choices": [null, "true", "false"], "default": null, "category": "performance", "label": "Tensor parallel", "help": "Enable parallel compute across the visible GPUs."},
+    {"key": "tensor_parallel_backend", "flag": "--tensor-parallel-backend", "type": "choice", "choices": [null, "native", "nccl"], "default": null, "category": "performance", "label": "Tensor parallel backend", "help": "TabbyAPI recommends native for PCIe and NCCL for NVLink."}
+  ]
+}

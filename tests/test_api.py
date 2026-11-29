@@ -124,7 +124,7 @@ def test_chat_malformed_upstream_is_502(client, monkeypatch, payload):
     import local_llm_launcher.api as api
     from types import SimpleNamespace
     monkeypatch.setattr(api.servers, "get", lambda _: SimpleNamespace(
-        is_running=lambda: True, port=8000, model_label="test"))
+        is_running=lambda: True, port=8000, model_label="test", engine="llamacpp"))
     monkeypatch.setattr(api.httpx, "post", lambda *a, **k: SimpleNamespace(
         raise_for_status=lambda: None, json=lambda: payload))
     assert client.post("/api/servers/test/chat", json={"messages": []}).status_code == 502

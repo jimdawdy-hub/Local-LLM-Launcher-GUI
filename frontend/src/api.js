@@ -28,7 +28,7 @@ export const api = {
   startDownload: (repoId, filename) =>
     request('/api/downloads', { method: 'POST', body: JSON.stringify({ repo_id: repoId, filename }) }),
   downloads: () => request('/api/downloads'),
-  catalog: (engine) => request(`/api/catalog/${engine}`),
+  catalog: (engine, mode) => request(`/api/catalog/${engine}${mode === 'vllm-docker' ? '?mode=vllm-docker' : ''}`),
   advise: (engine, repoId, config, engineMode) =>
     request('/api/advise', { method: 'POST', body: JSON.stringify({ engine, repo_id: repoId, config, engine_mode: engineMode }) }),
   presets: (engine, repoId) =>

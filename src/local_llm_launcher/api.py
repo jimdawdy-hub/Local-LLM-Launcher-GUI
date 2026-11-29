@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import __version__, advisor, benchmarks, catalog, discovery, engine_versions, failures, hardware
+from . import __version__, advisor, benchmarks, catalog, cli_options, discovery, engine_versions, failures, hardware
 from .config import Settings
 from .downloads import DownloadManager, repo_files, search_hub
 from .engines import mtp, vllm_backends
@@ -36,11 +36,13 @@ _hw_lock = threading.Lock()
 
 def get_hardware(max_age: float = 5.0) -> Dict[str, Any]:
     now = time.time()
-    paths = (settings.data.get("llamacpp_path"), settings.data.get("vllm_path"))
+    paths = tuple(settings.data.get(key) for key in
+                  ("llamacpp_path", "vllm_path", "ikllama_path", "tabbyapi_path"))
     with _hw_lock:
         if _hw_cache.get("paths") != paths or _hw_cache["data"] is None or now - _hw_cache["at"] > max_age:
-            hw = hardware.detect_hardware(llamacpp_hint=settings.data.get("llamacpp_path"),
-                                          vllm_hint=settings.data.get("vllm_path"))
+            llama, vllm, ik, tabby = paths
+            other = {key: value for key, value in (("ikllama_hint", ik), ("tabbyapi_hint", tabby)) if value}
+            hw = hardware.detect_hardware(llamacpp_hint=llama, vllm_hint=vllm, **other)
             _hw_cache["data"] = hw.to_dict()
             _hw_cache["at"] = now
             _hw_cache["paths"] = paths
@@ -49,6 +51,8 @@ def get_hardware(max_age: float = 5.0) -> Dict[str, Any]:
 
 def installed_models() -> List[Dict[str, Any]]:
     models = discovery.list_installed(settings.data.get("gguf_folders") or [])
+    if tabby := hardware.find_tabbyapi(settings.data.get("tabbyapi_path")):
+        models.extend(discovery.scan_tabby_models(Path(tabby) / "models"))
     return [m.to_dict() for m in models]
 
 
@@ -60,8 +64,14 @@ def find_model(repo_id: str) -> Dict[str, Any]:
 
 
 def recommended_engine(model: Dict[str, Any], hw: Dict[str, Any]) -> str:
+    engines = hw["engines"]
     if model["format"] == "gguf":
+        if engines.get("ikllama_path") and (not engines.get("llamacpp_path") or
+                any("IQ4_KS" in str(item.get("filename", "")).upper() for item in model.get("gguf_files", []))):
+            return "ikllama"
         return "llamacpp"
+    if str(model.get("quant") or "").lower() == "exl3" or model.get("repo_id", "").startswith("tabby/"):
+        return "exllamav3"
     if hw.get("apple_silicon") or not hw.get("gpus"):
         return "llamacpp"
     if hw["engines"].get("vllm_native"):
@@ -86,7 +96,9 @@ def api_hardware():
 def api_engine_versions():
     hw = get_hardware()
     return engine_versions.get_versions(hw["engines"].get("llamacpp_path"),
-                                        settings.data.get("vllm_path"))
+                                        settings.data.get("vllm_path"),
+                                        ik_binary=hw["engines"].get("ikllama_path"),
+                                        tabbyapi_path=hw["engines"].get("tabbyapi_path"))
 
 
 @router.get("/about")
@@ -118,6 +130,8 @@ class SettingsUpdate(BaseModel):
     hf_token: Optional[str] = None
     gguf_folders: List[str] = Field(default_factory=list)
     llamacpp_path: Optional[str] = None
+    ikllama_path: Optional[str] = None
+    tabbyapi_path: Optional[str] = None
     vllm_path: Optional[str] = None
     lan_access: bool = False
 
@@ -143,14 +157,7 @@ def api_models():
     rank = {"green": 0, "yellow": 1, "red": 2}
     for m in installed_models():
         engine = recommended_engine(m, hw)
-        if engine == "llamacpp":
-            adv_engine = "llamacpp"
-        elif engine == "sglang":
-            adv_engine = "sglang"
-        elif engine == "tgi":
-            adv_engine = "tgi"
-        else:
-            adv_engine = "vllm"
+        adv_engine = "vllm" if engine.startswith("vllm") else engine
         # Rate the engine Launch selects by default, using its best preset so a
         # conservative preset does not hide a configuration that fits.
         best = None
@@ -207,11 +214,23 @@ def api_downloads():
 # ---------------------------------------------------------------- advise/launch
 
 @router.get("/catalog/{engine}")
-def api_catalog(engine: str):
+def api_catalog(engine: str, mode: Optional[str] = None):
     try:
-        return catalog.load_catalog(engine)
+        base = catalog.load_catalog(engine)
     except ValueError as e:
         raise HTTPException(404, str(e))
+    if engine not in (*catalog.GGUF_ENGINES, "vllm"):
+        return base
+    if engine == "vllm":
+        # The native installation cannot describe the Docker image's flags.
+        binary = (settings.data.get("vllm_path") or "vllm") if mode != "vllm-docker" else None
+    else:
+        binary = get_hardware()["engines"].get(f"{engine}_path")
+    flags = base["flags"]
+    if engine == "ikllama":
+        advertised = {option["flag"] for option in cli_options.installed_options(engine, binary)}
+        flags = [flag for flag in flags if not advertised or not flag.get("flag") or flag["flag"] in advertised]
+    return {**base, "flags": flags, **cli_options.published_options(engine, binary, flags)}
 
 
 class AdviseRequest(BaseModel):
@@ -234,10 +253,10 @@ def api_advise(body: AdviseRequest):
                                           settings.data.get("vllm_path") or "vllm", wait=False)
         report = advisor.advise(body.engine, model, body.config, hw)
         report["flags"].update(warnings)
-        if body.config.get("use_mtp"):
+        if body.config.get("use_mtp") and mode in (*catalog.GGUF_ENGINES, "vllm-native", "vllm-docker", "vllm"):
             decision = mtp.resolve(mode, model, body.config,
                                    vllm_binary=settings.data.get("vllm_path") or "vllm",
-                                   llama_binary=hw["engines"].get("llamacpp_path"), wait=False)
+                                   llama_binary=hw["engines"].get(f"{body.engine}_path"), wait=False)
             report["flags"]["use_mtp"] = {"level": decision["level"], "message": decision["message"]}
             if decision["level"] == "red":
                 # Launch refuses this configuration, so the verdict must too.
@@ -270,7 +289,7 @@ class LaunchRequest(BaseModel):
 def api_launch(body: LaunchRequest):
     model = find_model(body.repo_id)
     config = dict(body.config)
-    if body.engine_mode == "llamacpp" and config.get("gguf_file"):
+    if body.engine_mode in catalog.GGUF_ENGINES and config.get("gguf_file"):
         selected = next((f for f in model.get("gguf_files", [])
                          if f["filename"] == config["gguf_file"]), None)
         if selected is None or not Path(selected["path"]).is_file():
@@ -280,7 +299,8 @@ def api_launch(body: LaunchRequest):
     if body.engine_mode in ("sglang", "tgi") and settings.data.get("hf_token") and not config.get("hf_token"):
         config["hf_token"] = settings.data["hf_token"]
     explicit_host = str(config.get("host") or "").strip()
-    config["host"] = explicit_host or ("0.0.0.0" if settings.data.get("lan_access") else "127.0.0.1")
+    lan = settings.data.get("lan_access") and body.engine_mode != "exllamav3"
+    config["host"] = explicit_host or ("0.0.0.0" if lan else "127.0.0.1")
     hw = get_hardware()
     if body.engine_mode == "llamacpp" and not hw["engines"].get("llamacpp_path"):
         raise HTTPException(400, "llama.cpp (llama-server) was not found on this computer. "
@@ -290,10 +310,15 @@ def api_launch(body: LaunchRequest):
                                  "Install it with: pip install sglang")
     if body.engine_mode == "tgi" and not hw["engines"].get("tgi"):
         raise HTTPException(400, "TGI Docker image was not found. Pull ghcr.io/huggingface/text-generation-inference:3.3.7 first.")
+    paths = {}
+    if body.engine_mode == "ikllama":
+        paths["ikllama_binary"] = hw["engines"].get("ikllama_path")
+    if body.engine_mode == "exllamav3":
+        paths["tabbyapi_path"] = hw["engines"].get("tabbyapi_path")
     try:
         srv = servers.launch(body.engine_mode, model, config,
                              llamacpp_binary=hw["engines"].get("llamacpp_path"),
-                             vllm_binary=settings.data.get("vllm_path"), hardware=hw)
+                             vllm_binary=settings.data.get("vllm_path"), hardware=hw, **paths)
     except (RuntimeError, ValueError) as e:
         raise HTTPException(400, str(e))
     return _remember_launch(srv.status())
@@ -486,12 +511,14 @@ def api_chat(server_id: str, body: ChatRequest):
         raise HTTPException(404, "No such server.")
     if not srv.is_running():
         raise HTTPException(400, "That server is not running.")
+    payload = {"messages": body.messages, "max_tokens": body.max_tokens,
+               "temperature": body.temperature, "stream": False}
+    if srv.engine != "exllamav3":
+        payload["model"] = srv.model_label
     try:
         r = httpx.post(
             f"http://127.0.0.1:{srv.port}/v1/chat/completions",
-            json={"model": srv.model_label, "messages": body.messages,
-                  "max_tokens": body.max_tokens, "temperature": body.temperature,
-                  "stream": False},
+            json=payload,
             timeout=600.0,
         )
         r.raise_for_status()

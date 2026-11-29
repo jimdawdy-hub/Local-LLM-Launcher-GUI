@@ -102,7 +102,8 @@ export default function Dashboard({ hardware, servers, goLaunch, setTab, notify 
     api.engineVersions().then((result) => { if (active) setVersions(result) }).catch(() => {})
     return () => { active = false }
   }, [hardware?.engines?.llamacpp_path, hardware?.engines?.vllm_native,
-      hardware?.engines?.vllm_docker, hardware?.engines?.sglang, hardware?.engines?.tgi])
+      hardware?.engines?.vllm_docker, hardware?.engines?.sglang, hardware?.engines?.tgi,
+      hardware?.engines?.ikllama_path, hardware?.engines?.tabbyapi_path])
   const versionText = (key, available) => {
     if (!available) return null
     const version = versions?.[key]
@@ -204,7 +205,9 @@ export default function Dashboard({ hardware, servers, goLaunch, setTab, notify 
             <div className="section-title">Engines</div>
             {hardware && (
               <StatusBadge level="green">
-                {[hardware.engines.vllm_native, hardware.engines.vllm_docker, !!hardware.engines.llamacpp_path, hardware.engines.sglang, hardware.engines.tgi].filter(Boolean).length} available
+                {[hardware.engines.vllm_native, hardware.engines.vllm_docker, hardware.engines.llamacpp_path,
+                  hardware.engines.sglang, hardware.engines.tgi, hardware.engines.ikllama_path,
+                  hardware.engines.tabbyapi_path].filter(Boolean).length} available
               </StatusBadge>
             )}
           </div>
@@ -220,6 +223,14 @@ export default function Dashboard({ hardware, servers, goLaunch, setTab, notify 
                 version={versionText('llamacpp', !!hardware.engines.llamacpp_path)}
                 note={hardware.engines.llamacpp_path ? 'installed' : 'not found'}
                 path={hardware.engines.llamacpp_path} />
+              <EngineRow ok={!!hardware.engines.ikllama_path} name="ik_llama.cpp"
+                version={versionText('ikllama', !!hardware.engines.ikllama_path)}
+                note={hardware.engines.ikllama_path ? 'installed' : 'not found'}
+                path={hardware.engines.ikllama_path} />
+              <EngineRow ok={!!hardware.engines.tabbyapi_path} name="ExLlamaV3 (TabbyAPI)"
+                version={versionText('exllamav3', !!hardware.engines.tabbyapi_path)}
+                note={hardware.engines.tabbyapi_path ? 'installed' : 'not found'}
+                path={hardware.engines.tabbyapi_path} />
               <EngineRow ok={hardware.engines.sglang} name="SGLang"
                 version={versionText('sglang', hardware.engines.sglang)}
                 note={hardware.engines.sglang ? 'installed' : 'not installed'} />

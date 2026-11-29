@@ -6,6 +6,8 @@ const ENGINE_LABELS = {
   'vllm-native': 'vLLM',
   'vllm-docker': 'vLLM (Docker)',
   llamacpp: 'llama.cpp',
+  ikllama: 'ik_llama.cpp',
+  exllamav3: 'ExLlamaV3 (TabbyAPI)',
   sglang: 'SGLang',
   tgi: 'Hugging Face TGI (Docker)',
 }
@@ -16,14 +18,12 @@ const CATEGORY_TITLES = {
 }
 
 function adviceEngine(mode) {
-  if (mode === 'llamacpp') return 'llamacpp'
-  if (mode === 'sglang') return 'sglang'
-  if (mode === 'tgi') return 'tgi'
-  return 'vllm'
+  return mode.startsWith('vllm-') ? 'vllm' : mode
 }
 
 function defaultEngineMode(model, hardware) {
   if (!model) return null
+  if (Object.hasOwn(ENGINE_LABELS, model.recommended_engine)) return model.recommended_engine
   if (model.format === 'gguf') return 'llamacpp'
   if (!hardware) return 'vllm-native'
   if (hardware.apple_silicon || hardware.gpus.length === 0) return 'llamacpp'
@@ -40,7 +40,44 @@ function engineAvailable(mode, hardware) {
   if (mode === 'vllm-docker') return hardware.engines.vllm_docker
   if (mode === 'sglang') return hardware.engines.sglang
   if (mode === 'tgi') return hardware.engines.tgi
+  if (mode === 'ikllama') return !!hardware.engines.ikllama_path
+  if (mode === 'exllamav3') return !!hardware.engines.tabbyapi_path
   return !!hardware.engines.llamacpp_path
+}
+
+function UpstreamFlags({ options, source, onAdd }) {
+  const [search, setSearch] = useState('')
+  const [name, setName] = useState('')
+  const results = options.filter((flag) => flag.flag.includes(search.trim().toLowerCase()))
+  const selected = results.find((flag) => flag.flag === name)
+  return (
+    <div className="stack" style={{ margin: '12px 0', gap: 8 }}>
+      <label className="stack" style={{ gap: 4 }}>
+        Search upstream CLI options
+        <input type="search" value={search} onChange={(event) => {
+          setSearch(event.target.value)
+          setName('')
+        }} />
+      </label>
+      <div className="row" style={{ flexWrap: 'wrap' }}>
+        <select aria-label="Upstream CLI option" value={selected?.flag ?? ''} onChange={(event) => setName(event.target.value)}>
+          <option value="">{results.length ? 'Choose an option' : 'No matching options'}</option>
+          {results.map((option) => (
+            <option key={option.flag} value={option.flag} disabled={option.available === false}>
+              {option.flag}{option.argument ? ` ${option.argument}` : ''}{option.available === false ? ' (requires a different build)' : ''}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="btn" disabled={!selected || selected.available === false || selected.manual}
+          onClick={() => onAdd(selected.flag)}>Add to raw flags</button>
+      </div>
+      <div className="small muted">
+        {selected?.manual && 'This option affects server access or tools. Enter it directly in Extra raw flags after checking the upstream reference. '}
+        {source.kind === 'installed' ? 'Options detected from the selected executable.' : 'Reference options. Check your engine version before launching.'}
+        {source.url && <> <a href={source.url} target="_blank" rel="noreferrer">Upstream reference {source.version}</a>.</>}
+      </div>
+    </div>
+  )
 }
 
 function FlagControl({ spec, value, onChange }) {
@@ -115,6 +152,7 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
   const [repoId, setRepoId] = useState(initialModel?.repo_id ?? '')
   const [engineMode, setEngineMode] = useState(null)
   const [catalog, setCatalog] = useState(null)
+  const [catalogError, setCatalogError] = useState('')
   const [config, setConfig] = useState({})
   const [presets, setPresets] = useState([])
   const [activePreset, setActivePreset] = useState(null)
@@ -170,10 +208,12 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
     configEdited.current = false
     setConfigLoading(true)
     setCatalog(null)
+    setCatalogError('')
     setPresets([])
     setActivePreset(null)
     setConfig(saved ? { ...saved.config } : {})
-    api.catalog(eng).then((result) => { if (active) setCatalog(result) }).catch(() => { if (active) setCatalog(null) })
+    api.catalog(eng, engineMode).then((result) => { if (active) setCatalog(result) })
+      .catch((error) => { if (active) setCatalogError(error.message) })
     api.presets(eng, model.repo_id).then((r) => {
       if (!active) return
       const ps = r?.presets ?? []
@@ -305,7 +345,7 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
           <div className="grid2">
             <label className="stack" style={{ gap: 4 }}>
               <span className="small muted">Model</span>
-              <select value={repoId} onChange={(e) => setRepoId(e.target.value)}>
+              <select aria-label="Model" value={repoId} onChange={(e) => setRepoId(e.target.value)}>
                 {models.map((m) => (
                   <option key={m.repo_id + m.path} value={m.repo_id}>
                     {m.repo_id} ({m.size_gb} GB{m.quant ? `, ${m.quant}` : ''})
@@ -315,7 +355,7 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
             </label>
             <label className="stack" style={{ gap: 4 }}>
               <span className="small muted">Engine</span>
-              <select value={engineMode ?? ''} onChange={(e) => setEngineMode(e.target.value)}>
+              <select aria-label="Engine" value={engineMode ?? ''} onChange={(e) => setEngineMode(e.target.value)}>
                 {Object.entries(ENGINE_LABELS).map(([mode, label]) => (
                   <option key={mode} value={mode} disabled={!engineAvailable(mode, hardware)}>
                     {label}{!engineAvailable(mode, hardware) ? ' — not installed' : ''}
@@ -325,7 +365,7 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
             </label>
           </div>
 
-          {engineMode === 'llamacpp' && ggufChoices.length > 1 && (
+          {['llamacpp', 'ikllama'].includes(engineMode) && ggufChoices.length > 1 && (
             <label className="stack" style={{ gap: 4 }}>
               <span className="small muted">Which file (compression level)</span>
               <select value={config.gguf_file ?? ggufChoices[0].filename}
@@ -383,7 +423,7 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
             <FitVerdict overall={{
               level: 'red',
               headline: `${ENGINE_LABELS[engineMode]} is not installed on this computer. ` +
-                (engineMode === 'llamacpp'
+                (['llamacpp', 'ikllama', 'exllamav3'].includes(engineMode)
                   ? 'See the Settings tab for install instructions.'
                   : engineMode === 'sglang'
                     ? 'Install SGLang (pip install sglang).'
@@ -428,6 +468,10 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
           {advanced.length > 0 && (
             <details className="advanced">
               <summary>Advanced settings — most people never need these</summary>
+              {catalog?.upstream_flags?.length > 0 && (
+                <UpstreamFlags key={engineMode} options={catalog.upstream_flags} source={catalog.upstream_source}
+                  onAdd={(flag) => setFlag('extra_args', [config.extra_args?.trim(), flag].filter(Boolean).join(' ') + ' ')} />
+              )}
               {advanced.map((spec) => (
                 <FlagRow key={spec.key} spec={spec}
                   value={config[spec.key]}
@@ -438,6 +482,7 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
           )}
         </div>
       </div>
+      {catalogError && <p role="alert" className="small">{catalogError}</p>}
 
       {/* LAUNCH BAR */}
       <div className="section">
