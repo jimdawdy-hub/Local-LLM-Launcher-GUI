@@ -7,8 +7,10 @@ from disk, which survives GUI restarts.
 from __future__ import annotations
 
 import os
+import json
 import signal
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +20,7 @@ import httpx
 import psutil
 
 from .. import catalog
+from .credentials import argument_keys, read_env_file, read_key_file, redact, secret_values
 
 
 class LocalServer:
@@ -41,6 +44,7 @@ class LocalServer:
         config_save_error: Optional[str] = None,
         load_status: str = "unknown",
         cwd: Optional[str] = None,
+        api_key_file: Optional[str] = None,
     ) -> None:
         self.config, sanitization_error = catalog.safe_launch_config(engine, config) if config is not None else (None, None)
         self.config_save_error = config_save_error or sanitization_error
@@ -58,11 +62,13 @@ class LocalServer:
         self.pid_create_time = pid_create_time
         self.started_at = started_at
         self.env_file = Path(env_file) if env_file else None
+        self.api_key_file = Path(api_key_file) if api_key_file else None
+        self._secrets: list[str] = []
         # Minutes a frozen server may stay stuck before the watchdog stops it (0 = off).
         self.watchdog_minutes = watchdog_minutes
         self.stuck_since: Optional[float] = None
         log_dir = Path(log_dir)
-        log_dir.mkdir(parents=True, exist_ok=True)
+        log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         if log_path:
             self.log_path = Path(log_path)
         else:
@@ -72,38 +78,51 @@ class LocalServer:
 
     # ------------------------------------------------------------------ control
 
+    def _open_log(self):
+        fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            if os.name == "posix":
+                os.fchmod(fd, 0o600)
+            return os.fdopen(fd, "ab")
+        except OSError:
+            os.close(fd)
+            raise
+
     def start(self) -> bool:
         if self.is_running():
             return False
         env = os.environ.copy()
         env.update(self.env)
+        self._secrets = secret_values(self.argv, env, self.env_file, self.engine)
+        cmd = [sys.executable, "-m", "local_llm_launcher.engines.log_process"] if self._secrets else self.argv
         self.load_status = "loading"
         try:
-            with open(self.log_path, "ab") as log_file:
-                log_file.write(
-                    f"[launcher] {datetime.now().isoformat()} starting: {' '.join(self.argv)}\n".encode()
+            self.note("starting inference server")
+            with self._open_log() as log_handle:
+                self.process = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE if self._secrets else subprocess.DEVNULL,
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                    cwd=self.cwd,
+                    start_new_session=True,
                 )
-            log_handle = open(self.log_path, "ab")
-            self.process = subprocess.Popen(
-                self.argv,
-                stdout=log_handle,
-                stderr=subprocess.STDOUT,
-                env=env,
-                cwd=self.cwd,
-                start_new_session=True,  # isolate from our Ctrl+C / signals
-            )
-            log_handle.close()  # child keeps its own descriptor
             self.pid = self.process.pid
             try:
                 self.pid_create_time = psutil.Process(self.pid).create_time()
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 self.pid_create_time = None
             self.started_at = datetime.now(timezone.utc).isoformat()
+            if self.process.stdin is not None:
+                with self.process.stdin as stream:
+                    stream.write(json.dumps({"argv": self.argv, "secrets": self._secrets}).encode())
             return True
-        except (OSError, subprocess.SubprocessError) as e:
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
             self.load_status = "failed"
-            with open(self.log_path, "ab") as log_file:
-                log_file.write(f"[launcher] failed to start: {e}\n".encode())
+            if self.process is not None:
+                self.stop()
+            self.note(f"failed to start: {e}")
             return False
 
     def stop(self, timeout: float = 15.0) -> bool:
@@ -142,13 +161,14 @@ class LocalServer:
         return not self.is_running()
 
     def _cleanup_env_file(self) -> None:
-        """Remove the temp env file (HF token for docker) once the server is gone."""
-        if self.env_file:
-            try:
-                self.env_file.unlink(missing_ok=True)
-                self.env_file = None
-            except OSError:
-                pass
+        """Remove launcher-owned credential files once the server is gone."""
+        for attr in ("env_file", "api_key_file"):
+            if path := getattr(self, attr):
+                try:
+                    path.unlink(missing_ok=True)
+                    setattr(self, attr, None)
+                except OSError:
+                    pass
 
     # ------------------------------------------------------------------- status
 
@@ -230,8 +250,9 @@ class LocalServer:
     def note(self, text: str) -> None:
         """Append a launcher line to the server's log."""
         try:
-            with open(self.log_path, "ab") as log_file:
-                log_file.write(f"[launcher] {datetime.now().isoformat()} {text}\n".encode())
+            with self._open_log() as log_file:
+                log_file.write(redact(f"[launcher] {datetime.now().isoformat()} {text}\n".encode(),
+                                      self._secrets))
         except OSError:
             pass
 
@@ -258,7 +279,6 @@ class LocalServer:
             "config": self.config,
             "config_save_error": self.config_save_error,
             "load_status": self.load_status,
-            "argv": self.argv,
             "env_keys": sorted(self.env.keys()),  # never persist env values (tokens)
             "container_name": self.container_name,
             "pid": self.pid,
@@ -266,6 +286,7 @@ class LocalServer:
             "started_at": self.started_at,
             "log_path": str(self.log_path),
             "env_file": str(self.env_file) if self.env_file else None,
+            "api_key_file": str(self.api_key_file) if self.api_key_file else None,
             "watchdog_minutes": self.watchdog_minutes,
         }
 
@@ -276,7 +297,7 @@ class LocalServer:
             engine=record["engine"],
             model_label=record["model_label"],
             port=record["port"],
-            argv=record.get("argv") or [],
+            argv=[],
             env={},
             log_dir=log_dir,
             container_name=record.get("container_name"),
@@ -285,8 +306,24 @@ class LocalServer:
             log_path=record.get("log_path"),
             pid_create_time=record.get("pid_create_time"),
             env_file=record.get("env_file"),
+            api_key_file=record.get("api_key_file"),
             watchdog_minutes=int(record.get("watchdog_minutes") or 0),
             config=record.get("config"),
             config_save_error=record.get("config_save_error"),
             load_status=record.get("load_status", "unknown"),
         )
+
+    def auth_headers(self) -> dict[str, str]:
+        keys = argument_keys(self.argv, self.engine) or read_key_file(self.api_key_file)
+        env = {**os.environ, **self.env, **read_env_file(self.env_file)} if self.argv else read_env_file(self.env_file)
+        if not self.argv and self.pid_create_time is not None and self._pid_matches():
+            try:
+                env.update(psutil.Process(self.pid).environ())
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        env_name = ("LLAMA_API_KEY" if self.engine == "llamacpp" else
+                    "VLLM_API_KEY" if self.engine.startswith("vllm") else "API_KEY" if self.engine == "tgi" else None)
+        if env_name and env.get(env_name):
+            value = env[env_name]
+            keys.extend(argument_keys(["--api-key", value], self.engine) if env_name == "LLAMA_API_KEY" else [value])
+        return {"Authorization": f"Bearer {keys[0]}"} if keys else {}

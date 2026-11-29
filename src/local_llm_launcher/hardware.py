@@ -9,6 +9,7 @@ import importlib.util
 from functools import lru_cache
 import os
 import platform
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -16,8 +17,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import psutil
+from .cli_options import library_env
 
 _SMI_QUERY = "gpu_name,memory.total,memory.free,compute_cap,index"
+_CUDA_PROBE_HEADROOM_MB = 512
 
 
 @dataclass
@@ -313,6 +316,14 @@ def detect_hardware(llamacpp_hint: Optional[str] = None, vllm_hint: Optional[str
     if apple and (engines.vllm_native or engines.vllm_docker):
         notes.append("vLLM has no Apple Silicon GPU support — llama.cpp is recommended here.")
 
+    devices = []
+    if engines.llamacpp_path:
+        if not gpus and shutil.which("nvidia-smi"):
+            notes.append("llama.cpp device enumeration is deferred until GPU memory can be queried.")
+        elif any(gpu.vram_free_mb < _CUDA_PROBE_HEADROOM_MB for gpu in gpus):
+            notes.append("llama.cpp device enumeration is deferred while GPU memory is low.")
+        else:
+            devices = llama_devices(engines.llamacpp_path)
     return Hardware(
         gpus=gpus,
         apple_silicon=apple,
@@ -322,7 +333,7 @@ def detect_hardware(llamacpp_hint: Optional[str] = None, vllm_hint: Optional[str
         engines=engines,
         notes=notes,
         numa=detect_numa(),
-        llama_devices=llama_capabilities(engines.llamacpp_path)["devices"] if engines.llamacpp_path else [],
+        llama_devices=devices,
     )
 
 
@@ -352,48 +363,53 @@ def detect_numa(online=None, status=None) -> Dict[str, Any]:
             'numactl_path': shutil.which('numactl') if linux else None, 'linux': linux}
 
 
+def _llama_output(binary: str, option: str) -> str:
+    env = library_env(binary)
+    env['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
+    try:
+        out = subprocess.run([binary, option], capture_output=True, text=True, timeout=8, env=env)
+        return out.stdout + '\n' + out.stderr if out.returncode == 0 else ''
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return ''
+
+
 @lru_cache(maxsize=16)
 def _llama_capabilities_cached(binary: str, mtime: int) -> Dict[str, Any]:
-    import re
-    result = {'load_mode': False, 'devices': [], 'mtp': None, 'build': None, 'server_options': {}}
-    env = dict(os.environ)
-    env['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
-    directory = os.path.dirname(binary)
-    if directory:
-        env['LD_LIBRARY_PATH'] = directory + os.pathsep + env.get('LD_LIBRARY_PATH', '')
-    for option in ('--help', '--list-devices', '--version'):
-        try:
-            out = subprocess.run([binary, option], capture_output=True, text=True, timeout=8, env=env)
-            if out.returncode != 0:
-                continue
-            output = out.stdout + '\n' + out.stderr
-            if option == '--help':
-                result['load_mode'] = bool(re.search(r'(?<![\w-])--load-mode(?=\s|=|$)', output))
-                for key in ('system_prompt', 'system_prompt_file', 'color'):
-                    flag = '--' + key.replace('_', '-')
-                    result['server_options'][key] = bool(re.search(r'(?<![\w-])' + re.escape(flag) + r'(?=\s|=|$)', output))
-                # MTP is one value of --spec-type's list (build 9180+).
-                result['mtp'] = bool(re.search(r'(?<![\w-])--spec-type\s+\S*(?<![\w-])draft-mtp(?![\w-])', output))
-            elif option == '--version':
-                # "version: 0.5.0-dev (build 11235, commit …)" or older "version: 9180 (2555826)".
-                match = re.search(r'\(build (\d+)', output) or re.search(r'version: (\d+) \(', output)
-                result['build'] = int(match[1]) if match else None
-            else:
-                result['devices'] = [{'name': m.group(1), 'description': m.group(2)}
-                                     for line in output.splitlines()
-                                     if (m := re.match(r'^\s*([A-Za-z][A-Za-z0-9_]*\d+):\s+(.+)$', line))]
-        except (OSError, subprocess.SubprocessError):
-            pass
+    result = {'load_mode': False, 'mtp': None, 'build': None, 'server_options': {}}
+    if output := _llama_output(binary, '--help'):
+        result['load_mode'] = bool(re.search(r'(?<![\w-])--load-mode(?=\s|=|$)', output))
+        for key in ('system_prompt', 'system_prompt_file', 'color'):
+            flag = '--' + key.replace('_', '-')
+            result['server_options'][key] = bool(re.search(r'(?<![\w-])' + re.escape(flag) + r'(?=\s|=|$)', output))
+        result['mtp'] = bool(re.search(r'(?<![\w-])--spec-type\s+\S*(?<![\w-])draft-mtp(?![\w-])', output))
+    output = _llama_output(binary, '--version')
+    match = re.search(r'\(build (\d+)', output) or re.search(r'version: (\d+) \(', output)
+    result['build'] = int(match[1]) if match else None
     # The build number counts git commits: 0 without git, tiny in a shallow clone.
     if result['build'] is not None and result['mtp'] and result['build'] < 9180:
         result['build'] = None
     return result
 
 
-def llama_capabilities(binary: str) -> Dict[str, Any]:
+def _llama_identity(binary: str) -> tuple[str, int]:
     resolved = shutil.which(binary) or binary
     try:
         stamp = os.stat(resolved).st_mtime_ns
     except OSError:
         stamp = 0
-    return _llama_capabilities_cached(resolved, stamp)
+    return resolved, stamp
+
+
+def llama_capabilities(binary: str) -> Dict[str, Any]:
+    return _llama_capabilities_cached(*_llama_identity(binary))
+
+
+@lru_cache(maxsize=16)
+def _llama_devices_cached(binary: str, mtime: int, visible_devices: str | None) -> list[dict[str, str]]:
+    return [{'name': match[1], 'description': match[2]}
+            for line in _llama_output(binary, '--list-devices').splitlines()
+            if (match := re.match(r'^\s*([A-Za-z][A-Za-z0-9_]*\d+):\s+(.+)$', line))]
+
+
+def llama_devices(binary: str) -> list[dict[str, str]]:
+    return _llama_devices_cached(*_llama_identity(binary), os.environ.get('CUDA_VISIBLE_DEVICES'))

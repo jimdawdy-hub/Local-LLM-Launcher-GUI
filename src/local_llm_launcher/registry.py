@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import socket
+import tempfile
 import threading
 import time
 import uuid
@@ -13,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from .engines import exllamav3, llamacpp, mtp, sglang, tgi, vllm_backends, vllm_docker, vllm_native
 from .engines.base import LocalServer
+from .engines.credentials import scrub_legacy_log, secret_values
 from . import catalog
 
 APP_DIR = Path(os.environ.get("LOCAL_LLM_LAUNCHER_HOME") or Path.home() / ".local-llm-launcher").expanduser()
@@ -51,7 +53,7 @@ class ServerManager:
         self.app_dir = Path(app_dir) if app_dir else APP_DIR
         self.log_dir = self.app_dir / "logs"
         self.state_file = self.app_dir / "servers.json"
-        self.app_dir.mkdir(parents=True, exist_ok=True)
+        self.app_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._lock = threading.RLock()
         self._lifecycle_locks: Dict[str, threading.Lock] = {}
         self._stopping: set[str] = set()
@@ -61,29 +63,50 @@ class ServerManager:
     # -------------------------------------------------------------- persistence
 
     def _reload(self) -> None:
-        if not self.state_file.is_file():
-            return
         try:
             records = json.loads(self.state_file.read_text())
-        except (OSError, json.JSONDecodeError):
-            return
+        except FileNotFoundError:
+            records = []
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Could not read the server registry at {self.state_file}. Repair or restore the file.") from exc
+        if not isinstance(records, list):
+            raise ValueError(f"Expected a list in the server registry at {self.state_file}.")
+        legacy = {}
+        needs_save = False
         for rec in records:
             try:
                 srv = LocalServer.from_record(rec, self.log_dir)
             except (KeyError, TypeError):
                 continue
+            if "argv" in rec:
+                argv = rec["argv"]
+                if isinstance(argv, list) and all(isinstance(arg, str) for arg in argv):
+                    legacy[srv.log_path] = secret_values(argv, {}, srv.env_file, srv.engine)
+                needs_save = True
             # A launcher crash may have left a token env file behind. Recheck
             # persisted processes before serving their saved status.
             srv.is_running()
             # Keep recently-dead servers too so their logs/errors stay visible.
             self.servers[srv.server_id] = srv
+        for path in self.log_dir.glob("*.log"):
+            scrub_legacy_log(path, legacy.get(path, ()))
+        if needs_save:
+            self._save()
+        elif self.state_file.exists() and os.name == "posix":
+            self.state_file.chmod(0o600)
 
     def _save(self) -> None:
         with self._lock:
             records = [s.to_record() for s in self.servers.values()]
-            tmp = self.state_file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(records, indent=2))
-            tmp.replace(self.state_file)
+            fd, name = tempfile.mkstemp(dir=self.app_dir, prefix=".servers-", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w") as stream:
+                    json.dump(records, stream, indent=2)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(name, self.state_file)
+            finally:
+                Path(name).unlink(missing_ok=True)
 
     # ------------------------------------------------------------------- launch
 
@@ -129,6 +152,7 @@ class ServerManager:
             if decision["level"] == "red":
                 raise ValueError(decision["message"])
             config["_mtp_args"] = decision["args"]
+        save_error = None
         with self._lock:
             # Reserve the port before building/spawning: a new process may not
             # listen yet when another launch arrives.
@@ -157,14 +181,31 @@ class ServerManager:
                 watchdog_minutes=_watchdog_minutes(engine_mode, config),
                 config=config,
                 cwd=spec.get("cwd"),
+                api_key_file=spec.get("api_key_file"),
             )
             started = srv.start()
             if not started:
                 srv._cleanup_env_file()
             self.servers[srv.server_id] = srv
-            self._save()
-            if not started:
-                raise RuntimeError("The server process failed to start. Check the logs for details.")
+            try:
+                self._save()
+            except (OSError, ValueError, TypeError) as exc:
+                save_error = exc
+                self._stopping.add(srv.server_id)
+        if save_error is not None:
+            stopped = False
+            try:
+                stopped = srv.stop() if srv.is_running() else True
+            finally:
+                with self._lock:
+                    self._stopping.discard(srv.server_id)
+                    if stopped:
+                        self.servers.pop(srv.server_id)
+            if not stopped:
+                raise RuntimeError(f"Could not save the server record. Stop server {srv.server_id} in Servers.") from save_error
+            raise RuntimeError("Could not save the server record. The launch was rolled back.") from save_error
+        if not started:
+            raise RuntimeError("The server process failed to start. Check the logs for details.")
         return srv
 
     # ------------------------------------------------------------------ queries

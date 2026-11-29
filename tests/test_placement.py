@@ -64,11 +64,12 @@ def test_capability_probe_cached_by_binary_revision(tmp_path, monkeypatch):
         return SimpleNamespace(returncode=0, stdout='--load-mode MODE' if argv[-1]=='--help' else 'Available devices:\n  Vulkan0: Card A\n  CUDA2: Card B', stderr='')
     monkeypatch.setattr(hardware.subprocess,'run',run)
     hardware._llama_capabilities_cached.cache_clear()
-    assert hardware.llama_capabilities(str(binary))['devices'][0]['name'] == 'Vulkan0'
+    assert hardware.llama_devices(str(binary))[0]['name'] == 'Vulkan0'
     assert hardware.llama_capabilities(str(binary))['load_mode'] is True
     assert len(calls)==3  # --help, --list-devices, --version
     binary.write_text('new binary')
     hardware.llama_capabilities(str(binary))
+    hardware.llama_devices(str(binary))
     assert len(calls)==6
 
 

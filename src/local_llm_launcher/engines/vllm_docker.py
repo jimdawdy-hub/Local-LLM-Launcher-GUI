@@ -18,6 +18,8 @@ HF_CACHE = os.path.expanduser("~/.cache/huggingface")
 
 
 def _write_env_file(env: Dict[str, str]) -> str:
+    if any("\n" in value or "\r" in value or "\0" in value for value in env.values()):
+        raise ValueError("Tokens and API keys must be single-line values.")
     """Write env vars to a temp file for Docker --env-file (avoids ps exposure)."""
     fd, path = tempfile.mkstemp(prefix="llml-env-", suffix=".env")
     with os.fdopen(fd, "w") as f:
@@ -55,18 +57,16 @@ def build(model: Dict[str, Any], config: Dict[str, Any]) -> Dict[str, Any]:
         argv.append("--device=/dev/nvidia-uvm")
 
     # Pass secrets via --env-file instead of -e to avoid exposing them in ps output.
-    env_file = None
+    secret_env = {}
     non_secret_env = {}
     for var, value in env.items():
         if var == "CUDA_VISIBLE_DEVICES":
             continue  # GPU selection handled by --gpus above
         if "TOKEN" in var.upper() or "KEY" in var.upper() or "SECRET" in var.upper():
-            if env_file is None:
-                env_file = _write_env_file({})
-            with open(env_file, "a") as f:
-                f.write(f"{var}={value}\n")
+            secret_env[var] = value
         else:
             non_secret_env[var] = value
+    env_file = _write_env_file(secret_env) if secret_env else None
     if env_file:
         argv.extend(["--env-file", env_file])
     for var, value in non_secret_env.items():

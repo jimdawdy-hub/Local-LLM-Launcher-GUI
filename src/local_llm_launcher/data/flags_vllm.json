@@ -216,7 +216,8 @@
     },
     {
       "key": "api_key",
-      "flag": "--api-key",
+      "flag": null,
+      "env_var": "VLLM_API_KEY",
       "label": "API key (password)",
       "type": "string",
       "default": null,

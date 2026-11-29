@@ -281,15 +281,16 @@ def test_tgi_rejects_multiline_secret():
 def test_local_server_lifecycle(tmp_path):
     srv = LocalServer(
         server_id="test1", engine="vllm", model_label="org/model-8B", port=9999,
-        argv=[sys.executable, "-c", "import time; print('hello log'); time.sleep(60)"],
+        argv=[sys.executable, "-c", "import time; print('hello log', flush=True); time.sleep(60)"],
         env={}, log_dir=tmp_path,
     )
     assert srv.start()
     try:
         assert srv.is_running()
-        time.sleep(0.5)
-        logs = srv.tail_logs(10)
-        assert any("hello log" in line for line in logs)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and "hello log" not in srv.tail_logs(10):
+            time.sleep(0.05)
+        assert "hello log" in srv.tail_logs(10)
         st = srv.status()
         assert st["running"] is True and st["port"] == 9999
     finally:

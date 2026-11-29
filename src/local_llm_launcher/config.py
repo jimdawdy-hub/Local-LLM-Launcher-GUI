@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from filelock import FileLock
+
 DEFAULTS: Dict[str, Any] = {
     "hf_token": None,
     "gguf_folders": [],
@@ -31,20 +33,24 @@ class Settings:
         self.app_dir = Path(app_dir) if app_dir else APP_DIR
         self.path = self.app_dir / "settings.json"
         self._lock = threading.RLock()
-        self.app_dir.mkdir(parents=True, exist_ok=True)
-        self.data: Dict[str, Any] = copy.deepcopy(DEFAULTS)
-        self._load()
+        self.app_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._file_lock = FileLock(self.app_dir / ".settings.lock", timeout=5, mode=0o600)
+        self.data = self._read()
 
-    def _load(self) -> None:
-        if self.path.is_file():
-            try:
-                stored = json.loads(self.path.read_text())
-                if isinstance(stored, dict):
-                    self.data.update(stored)
-            except (OSError, json.JSONDecodeError):
-                pass
+    def _read(self) -> Dict[str, Any]:
+        defaults = copy.deepcopy(DEFAULTS)
+        try:
+            stored = json.loads(self.path.read_text())
+        except FileNotFoundError:
+            return defaults
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Could not read settings.json at {self.path}. Repair or restore the settings file.") from exc
+        if not isinstance(stored, dict):
+            raise ValueError(f"Expected a JSON object in settings.json at {self.path}.")
+        defaults.update(stored)
+        return defaults
 
-    def save(self) -> None:
+    def _save(self) -> None:
         with self._lock:
             fd, name = tempfile.mkstemp(dir=self.app_dir, prefix=".settings-", suffix=".tmp")
             try:
@@ -56,22 +62,27 @@ class Settings:
             finally:
                 Path(name).unlink(missing_ok=True)
 
+    def _commit(self, changes: Dict[str, Any]) -> None:
+        previous = self.data
+        self.data = {**previous, **{k: v for k, v in changes.items() if k in DEFAULTS}}
+        try:
+            self._save()
+        except Exception:
+            self.data = previous
+            raise
+
     def update(self, changes: Dict[str, Any]) -> None:
-        with self._lock:
-            previous = self.data
-            self.data = {**previous, **{k: v for k, v in changes.items() if k in DEFAULTS}}
-            try:
-                self.save()
-            except Exception:
-                self.data = previous
-                raise
+        with self._lock, self._file_lock:
+            self.data = self._read()
+            self._commit(changes)
 
     def append_record(self, key: str, record: Dict[str, Any]) -> None:
         """Append and persist without losing simultaneous saves or failed writes."""
         if key not in ("favorites", "benchmarks"):
             raise ValueError("Unknown record collection.")
-        with self._lock:
-            self.update({key: [*self.data[key], record]})
+        with self._lock, self._file_lock:
+            self.data = self._read()
+            self._commit({key: [*self.data[key], record]})
 
     @property
     def favorites_archive(self) -> Path:
@@ -82,15 +93,17 @@ class Settings:
         keys = ("id", "engine", "model", "config", "config_save_error", "load_status",
                 "started_at", "failure_explanation")
         record = {key: status.get(key) for key in keys}
-        with self._lock:
+        with self._lock, self._file_lock:
+            self.data = self._read()
             previous = next((s for s in self.data["last_launches"] if s["model"] == record["model"]), None)
             if previous == record or (previous and (previous.get("started_at") or "") > (record.get("started_at") or "")):
                 return
-            self.update({"last_launches": [s for s in self.data["last_launches"] if s["model"] != record["model"]] + [record]})
+            self._commit({"last_launches": [s for s in self.data["last_launches"] if s["model"] != record["model"]] + [record]})
 
     def archive_favorite(self, favorite_id: str) -> None:
         """Write the recovery copy before removing a favorite from active settings."""
-        with self._lock:
+        with self._lock, self._file_lock:
+            self.data = self._read()
             favorite = next((f for f in self.data["favorites"] if f["id"] == favorite_id), None)
             if favorite is None:
                 raise KeyError(favorite_id)
@@ -117,7 +130,7 @@ class Settings:
                         os.close(directory)
             finally:
                 Path(name).unlink(missing_ok=True)
-            self.update({"favorites": [f for f in self.data["favorites"] if f["id"] != favorite_id]})
+            self._commit({"favorites": [f for f in self.data["favorites"] if f["id"] != favorite_id]})
 
     def public(self) -> Dict[str, Any]:
         """Settings safe to send to the browser — token masked."""

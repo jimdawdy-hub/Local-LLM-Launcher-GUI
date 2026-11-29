@@ -5,6 +5,8 @@ import argparse
 import threading
 import webbrowser
 
+from filelock import FileLock, Timeout
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(
@@ -21,6 +23,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    from .registry import APP_DIR
+
+    APP_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock = FileLock(APP_DIR / ".launcher.lock", mode=0o600)
+    try:
+        lock.acquire(timeout=0)
+    except Timeout:
+        parser.exit(1, f"A launcher is already running for {APP_DIR}.\n")
+    try:
+        serve(args)
+    finally:
+        lock.release()
+
+
+def serve(args: argparse.Namespace) -> None:
     import uvicorn
 
     from . import app as app_module

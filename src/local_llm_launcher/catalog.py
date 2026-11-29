@@ -70,7 +70,7 @@ def safe_launch_config(engine_mode: str, config: Dict[str, Any]):
         try:
             parts = shlex.split(str(extra))
             # Free-form credential flags and credential URLs must never reach saved metadata.
-            unsafe = any(re.fullmatch(r"-hft|--(?:hf[-_])?token|--api[-_]?key(?:[-_]file)?|--(?:password|secret|authorization|credentials?)",
+            unsafe = any(re.fullmatch(r"-hft|--(?:hf[-_])?token|--(?:admin[-_])?api[-_]?key(?:[-_]file)?|--(?:password|secret|authorization|credentials?)",
                                    part.split("=", 1)[0], re.I)
                          or re.search(r"://[^/\s]*@", part) for part in parts)
             unsafe = unsafe or any(str(config[k]) in str(extra) for k in ("hf_token", "api_key")

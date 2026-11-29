@@ -190,7 +190,7 @@ export default function App() {
 
         <div className="content">
           {tab === 'dashboard' && (
-            <Dashboard hardware={hardware} servers={servers} goLaunch={goLaunch} setTab={setTab} notify={notify} />
+            <Dashboard hardware={hardware} servers={servers} setTab={setTab} notify={notify} />
           )}
           {tab === 'models' && <Models goLaunch={goLaunch} notify={notify} />}
           {tab === 'launch' && (

@@ -41,12 +41,12 @@ def test_failed_settings_save_preserves_file_and_memory(tmp_path, monkeypatch):
         settings.update({"hf_token": "hf_replacement"})
     assert settings.path.read_bytes() == before
     assert settings.data["hf_token"] == "hf_original"
-    assert list(tmp_path.iterdir()) == [settings.path]
+    assert list(tmp_path.glob(".settings-*.tmp")) == []
 
 
 def test_settings_save_restores_private_permissions(tmp_path):
     settings = Settings(tmp_path)
-    settings.save()
+    settings.update({})
     settings.path.chmod(0o644)
     settings.update({"hf_token": "hf_private"})
     assert settings.path.stat().st_mode & 0o777 == 0o600

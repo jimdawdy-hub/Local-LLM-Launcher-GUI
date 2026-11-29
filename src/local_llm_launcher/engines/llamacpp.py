@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import csv
+import tempfile
 from typing import Any, Dict
 
 from ._args import build_args_and_env
@@ -56,6 +58,7 @@ def build(model: Dict[str, Any], config: Dict[str, Any], binary: str = "llama-se
     if config.get("cuda_allreduce") not in (None, "nccl", "internal"):
         raise ValueError("CUDA AllReduce must be automatic, nccl, or internal")
     cfg = {k: v for k, v in config.items() if k not in ("gguf_file", "host", "context_shift")}
+    api_key = cfg.pop("api_key", None)
     if engine == "ikllama":
         if model.get("format") != "gguf" and not model.get("gguf_files"):
             raise ValueError("ik_llama.cpp requires a GGUF model.")
@@ -86,10 +89,29 @@ def build(model: Dict[str, Any], config: Dict[str, Any], binary: str = "llama-se
     argv = [binary, "-m", pick_gguf_path(model, config)]
     if host:
         argv.extend(["--host", host])
+    key_file = None
+    if api_key:
+        if not isinstance(api_key, str) or any(c in api_key for c in "\r\n\0"):
+            raise ValueError("API keys must be single-line text.")
+        try:
+            keys = next(csv.reader([api_key], strict=True)) if engine == "llamacpp" else [api_key]
+        except csv.Error as exc:
+            raise ValueError("Enter a comma-separated list of valid llama.cpp API keys.") from exc
+        if any(key.startswith("#") for key in keys) and engine == "llamacpp":
+            raise ValueError("llama.cpp API keys cannot begin with a hash.")
+        fd, key_file = tempfile.mkstemp(prefix="llml-key-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write("".join(f"{key}\n" for key in keys if key))
+        except OSError:
+            os.unlink(key_file)
+            raise
+        argv.extend(["--api-key-file", key_file])
     argv += flags + loading + list(config.get("_mtp_args") or ()) + extra
     return {
         "argv": wrap(argv, config),
         "env": env,
         "port": port,
         "health_url": f"http://127.0.0.1:{port}/health",
+        "api_key_file": key_file,
     }

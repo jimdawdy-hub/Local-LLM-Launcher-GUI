@@ -94,7 +94,7 @@ function EngineRow({ ok, name, note, version, path }) {
   )
 }
 
-export default function Dashboard({ hardware, servers, goLaunch, setTab, notify }) {
+export default function Dashboard({ hardware, servers, setTab, notify }) {
   const [versions, setVersions] = useState(null)
   useEffect(() => {
     if (!hardware) return

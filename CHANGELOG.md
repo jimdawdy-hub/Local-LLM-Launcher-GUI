@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-11-29 · v0.6.3
+
+- Add ik_llama.cpp and ExLlamaV3 via TabbyAPI as separate engines.
+- Add a searchable list of upstream llama.cpp, ik_llama.cpp, and vLLM options.
+- Deliver API keys through private files or engine environment variables.
+  Remove known legacy credentials from launcher logs and server records.
+- Limit each data directory to one running launcher. Merge settings changes
+  under a file lock and preserve unreadable settings files for recovery.
+- Roll back a launch when the launcher cannot save its server record.
+- Defer llama.cpp device enumeration when NVIDIA GPU memory is low.
+- Add CI for Python tests, frontend lint and build, and npm dependency auditing.
+  Update the npm lockfile to resolve the reported advisories.
+
 ## 2026-10-31 — v0.6.1
 
 - Render a Dashboard metric card for every detected GPU (supporting 3+ GPUs)

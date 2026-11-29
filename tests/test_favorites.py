@@ -111,7 +111,7 @@ def test_errors_and_atomic_rollback(client, tmp_path, monkeypatch):
         assert client.post(f"/api/servers/{srv.server_id}/favorites", json={"name": name}).status_code in (400, 422)
     assert client.post("/api/servers/missing/favorites", json={"name": "Missing"}).status_code == 404
     assert client.post("/api/favorites/missing/launch").status_code == 404
-    monkeypatch.setattr(api.settings, "save", lambda: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr(api.settings, "_save", lambda: (_ for _ in ()).throw(OSError("disk full")))
     response = client.post(f"/api/servers/{srv.server_id}/favorites", json={"name": "No space"})
     assert response.status_code == 500
     assert api.settings.data["favorites"] == []

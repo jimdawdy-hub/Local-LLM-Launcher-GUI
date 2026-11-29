@@ -162,27 +162,27 @@ def test_failed_launch_keeps_record_and_log(tmp_path, monkeypatch):
 
 
 def test_concurrent_saves_do_not_share_temporary_file(tmp_path, monkeypatch):
+    import os
     from pathlib import Path
 
     mgr = ServerManager(app_dir=tmp_path)
     first_writing = Event()
     release_first = Event()
     second_writing = Event()
-    original = Path.write_text
-    calls = 0
+    original = os.replace
+    temporary_paths = []
 
-    def paused_write(path, *args, **kwargs):
-        nonlocal calls
-        if path == mgr.state_file.with_suffix(".tmp"):
-            calls += 1
-            if calls == 1:
+    def paused_replace(source, dest):
+        if dest == mgr.state_file:
+            temporary_paths.append(Path(source))
+            if len(temporary_paths) == 1:
                 first_writing.set()
                 assert release_first.wait(timeout=5)
             else:
                 second_writing.set()
-        return original(path, *args, **kwargs)
+        return original(source, dest)
 
-    monkeypatch.setattr(Path, "write_text", paused_write)
+    monkeypatch.setattr(os, "replace", paused_replace)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(mgr._save)
         try:
@@ -193,6 +193,8 @@ def test_concurrent_saves_do_not_share_temporary_file(tmp_path, monkeypatch):
             release_first.set()
         first.result(timeout=5)
         second.result(timeout=5)
+    assert len(set(temporary_paths)) == 2
+    assert json.loads(mgr.state_file.read_text()) == []
 
 
 def _registered_server(mgr, monkeypatch):

@@ -142,7 +142,12 @@ def api_put_settings(body: SettingsUpdate):
     changes = body.model_dump(exclude_unset=True)
     if changes.get("hf_token") == "********":
         changes.pop("hf_token")  # masked value bounced back — keep stored token
-    settings.update(changes)
+    try:
+        settings.update(changes)
+    except ValueError as exc:
+        raise HTTPException(500, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(500, "Could not save settings. Check disk space and file permissions.") from exc
     with _hw_lock:
         _hw_cache["data"] = None  # llamacpp_path may have changed
     return settings.public()
@@ -380,7 +385,7 @@ def api_save_favorite(server_id: str, body: FavoriteRequest):
                 "created_at": datetime.now(timezone.utc).isoformat()}
     try:
         settings.append_record("favorites", favorite)
-    except OSError:
+    except (OSError, ValueError):
         raise HTTPException(500, "Could not save the favorite. Check available disk space and settings file permissions.")
     return favorite
 
@@ -425,7 +430,7 @@ def api_benchmark(server_id: str):
               "created_at": datetime.now(timezone.utc).isoformat(), "metrics": metrics}
     try:
         settings.append_record("benchmarks", record)
-    except OSError:
+    except (OSError, ValueError):
         raise HTTPException(500, "Could not save the benchmark. Check available disk space and settings file permissions.")
     return record
 
@@ -433,7 +438,7 @@ def api_benchmark(server_id: str):
 def _remember_launch(status: Dict[str, Any]) -> Dict[str, Any]:
     try:
         settings.remember_launch(status)
-    except OSError:
+    except (OSError, ValueError):
         # The process may already be running: a metadata write failure must not
         # masquerade as a failed launch and invite a duplicate start.
         logging.getLogger(__name__).warning("Could not retain the previous launch settings.")
@@ -519,6 +524,7 @@ def api_chat(server_id: str, body: ChatRequest):
         r = httpx.post(
             f"http://127.0.0.1:{srv.port}/v1/chat/completions",
             json=payload,
+            headers=srv.auth_headers(),
             timeout=600.0,
         )
         r.raise_for_status()
