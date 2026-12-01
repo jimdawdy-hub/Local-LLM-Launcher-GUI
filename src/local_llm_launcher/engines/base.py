@@ -134,9 +134,9 @@ class LocalServer:
             except (OSError, subprocess.SubprocessError):
                 pass
         pid = self.process.pid if self.process else self.pid
-        if self.process is None and self.pid_create_time is not None and not self._pid_matches():
+        if not self.is_running():
             self._cleanup_env_file()
-            return True  # pid was recycled; never kill an innocent process
+            return True
         if pid:
             try:
                 os.killpg(pid, signal.SIGTERM)
@@ -151,10 +151,11 @@ class LocalServer:
                     self._cleanup_env_file()
                     return True
                 time.sleep(0.2)
-            try:
-                os.killpg(pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
+            if self.is_running():
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
             time.sleep(0.3)
         if not self.is_running():
             self._cleanup_env_file()
@@ -176,14 +177,7 @@ class LocalServer:
         if self.process is not None:
             running = self.process.poll() is None
         elif self.pid:
-            if self.pid_create_time is not None and not self._pid_matches():
-                running = False  # pid recycled by an unrelated process
-            else:
-                try:
-                    os.kill(self.pid, 0)
-                    running = True
-                except (ProcessLookupError, PermissionError, OSError):
-                    running = False
+            running = self._pid_matches()
         else:
             running = False
         if not running and self.started_at:
@@ -192,8 +186,11 @@ class LocalServer:
 
     def _pid_matches(self) -> bool:
         """True only when the live process at self.pid has our stored start time."""
+        if not self.pid or self.pid_create_time is None:
+            return False
         try:
-            return abs(psutil.Process(self.pid).create_time() - self.pid_create_time) < 1.0
+            process = psutil.Process(self.pid)
+            return process.create_time() == self.pid_create_time and process.status() != psutil.STATUS_ZOMBIE
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             return False
 

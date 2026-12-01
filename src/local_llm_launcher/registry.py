@@ -303,8 +303,8 @@ class ServerManager:
                 time.sleep(interval)
                 try:
                     self.watchdog_tick()
-                except Exception:  # noqa: BLE001 - the watchdog must outlive one bad probe
-                    pass
+                except Exception as exc:  # noqa: BLE001 - the watchdog must outlive one bad probe
+                    logging.getLogger(__name__).warning("Server watchdog check failed (%s).", type(exc).__name__)
 
         thread = threading.Thread(target=loop, name="server-watchdog", daemon=True)
         thread.start()

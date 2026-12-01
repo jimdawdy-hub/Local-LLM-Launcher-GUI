@@ -2,6 +2,10 @@
   "description": "Log patterns mapped to plain-English explanations. First match wins.",
   "patterns": [
     {
+      "match": "no kernel image is available for execution on the device",
+      "message": "The CUDA build lacks kernels for this GPU. Rebuild llama.cpp for the installed GPUs or select a compatible binary in Settings."
+    },
+    {
       "match": "watchdog: the server accepted requests but did no work",
       "message": "The launcher stopped this server because it froze: it kept accepting requests but stopped working on them, and would never have recovered. On llama.cpp this has happened with MTP drafting several words ahead; try setting 'MTP words drafted ahead' to 1, or turning MTP off. The freeze watchdog setting controls how long the launcher waits."
     },

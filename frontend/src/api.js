@@ -22,7 +22,8 @@ export const api = {
   hardware: () => request('/api/hardware'),
   engineVersions: () => request('/api/engine-versions'),
   about: () => request('/api/about'),
-  models: () => request('/api/models'),
+  exit: () => request('/api/exit', { method: 'POST', headers: { 'X-Launcher-Intent': 'exit' } }),
+  models: () => request('/api/models?include_fit=false'),
   search: (q) => request(`/api/models/search?q=${encodeURIComponent(q)}`),
   repoDetail: (repoId) => request(`/api/models/repo/${repoId}`),
   startDownload: (repoId, filename) =>
@@ -44,6 +45,12 @@ export const api = {
   benchmarks: () => request('/api/benchmarks'),
   benchmark: (id) => request(`/api/servers/${id}/benchmark`, { method: 'POST' }),
   serverLogs: (id, n = 200) => request(`/api/servers/${id}/logs?n=${n}`),
+  lastTiming: () => request('/api/timing/last', { cache: 'no-store' }),
+  clearGpu: ids => request('/api/gpu/clear', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Launcher-Intent': 'model-control' },
+    body: JSON.stringify({ ids }) }),
+  stopModel: id => request(`/api/servers/${encodeURIComponent(id)}/stop-model`, {
+    method: 'POST', headers: { 'X-Launcher-Intent': 'model-control' } }),
   stopServer: (id) => request(`/api/servers/${id}/stop`, { method: 'POST' }),
   removeServer: (id) => request(`/api/servers/${id}`, { method: 'DELETE' }),
   chat: (id, messages) =>
@@ -58,4 +65,48 @@ export const api = {
 export function gb(bytes) {
   if (bytes == null) return '?'
   return (bytes / 1024 ** 3).toFixed(1)
+}
+
+export const ENGINE_LABELS = {
+  'vllm-native': 'vLLM',
+  'vllm-docker': 'vLLM (Docker)',
+  llamacpp: 'llama.cpp',
+  ikllama: 'ik_llama.cpp',
+  exllamav3: 'ExLlamaV3 (TabbyAPI)',
+  sglang: 'SGLang',
+  tgi: 'Hugging Face TGI',
+}
+
+export async function streamChat(id, messages, receive, signal) {
+  const response = await fetch(`/api/servers/${encodeURIComponent(id)}/chat`, {
+    method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages, stream: true }),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    throw new Error(body.detail || `Chat failed (HTTP ${response.status}).`)
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let pending = ''
+  let complete = false
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      const lines = (pending + value).split('\n')
+      pending = lines.pop()
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const event = JSON.parse(line)
+        if (event.error) throw new Error(event.error)
+        if (event.done) complete = true
+        else receive(event)
+      }
+    }
+    if (!complete) throw new Error('The model connection closed before the reply finished.')
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
 }

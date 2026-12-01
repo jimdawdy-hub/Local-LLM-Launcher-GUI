@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-11-30 · v0.6.5
+
+- Discover local model servers from their processes and listening ports,
+  including servers started before the launcher. Show the active inference
+  engines on the dashboard and let users stop their own detected servers.
+- Scan nested GGUF folders in `~/models`, the llama.cpp cache, and configured
+  locations. Group complete split weights and filter the installed model list.
+- Show GPU memory use on a GiB scale for each card. Add **Clear GPU** to stop
+  the listed model servers after confirmation and report the memory released.
+- Show separate prefill and decode speeds for the last measured model call.
+  Refresh the snapshot when the dashboard opens, becomes visible again, or
+  the user clicks **Refresh**.
+- Add streaming Model chat to Dashboard and Servers, an **Exit launcher**
+  control, and six color palettes with Day and Night modes.
+- Export saved favorites and benchmarks as CSV or plain text. Fix **Benchmark**
+  rejecting completed ik_llama.cpp chats by reading the engine's prompt and
+  generation timings.
+- Build llama.cpp CUDA kernels for each detected NVIDIA GPU architecture.
+  Explain incompatible-kernel failures in the saved launch log.
+
 ## 2026-11-29 · v0.6.3
 
 - Add ik_llama.cpp and ExLlamaV3 via TabbyAPI as separate engines.

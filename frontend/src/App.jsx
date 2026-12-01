@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
+import { PALETTES } from './palettes.js'
 import { Toast, TopBar, ThemeToggle } from './components.jsx'
 import Dashboard from './views/Dashboard.jsx'
 import Models from './views/Models.jsx'
@@ -10,29 +11,30 @@ import Favorites from './views/Favorites.jsx'
 import Benchmarks from './views/Benchmarks.jsx'
 
 const TABS = [
-  { id: 'dashboard', label: 'Dashboard', icon: '■' },
-  { id: 'models', label: 'Models', icon: '▶', badge: true },
-  { id: 'launch', label: 'Launch', icon: '⚡' },
-  { id: 'favorites', label: 'Favorites', icon: '☆', submenu: true },
-  { id: 'servers', label: 'Servers', icon: '⚙' },
-  { id: 'benchmarks', label: 'Benchmarks', icon: '▥' },
-  { id: 'settings', label: 'Settings', icon: '✎' },
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'models', label: 'Models' },
+  { id: 'launch', label: 'Launch' },
+  { id: 'favorites', label: 'Favorites' },
+  { id: 'servers', label: 'Servers' },
+  { id: 'benchmarks', label: 'Benchmarks' },
+  { id: 'settings', label: 'Settings' },
 ]
 
 const BREADCRUMBS = {
-  dashboard: 'Overview / System status',
-  models: 'Library / Installed & search',
-  launch: 'Launch / Configure & start',
-  favorites: 'Launch / Favorites',
-  servers: 'Servers / Running instances',
-  benchmarks: 'Benchmarks / Recorded performance',
-  settings: 'Settings / Configuration',
+  dashboard: '',
+  models: 'Local files and downloads',
+  launch: 'Configure an inference server',
+  favorites: 'Saved launch settings',
+  servers: 'Processes and launch history',
+  benchmarks: 'Recorded performance',
+  settings: 'Model folders and engine options',
 }
 
 export default function App() {
   const [tab, setTab] = useState('dashboard')
   const [hardware, setHardware] = useState(null)
   const [servers, setServers] = useState([])
+  const [serverStatus, setServerStatus] = useState('loading')
   const [toast, setToast] = useState(null)
   const [launchModel, setLaunchModel] = useState(null)
   const [launchKey, setLaunchKey] = useState(0)
@@ -41,20 +43,28 @@ export default function App() {
   const [selectedServer, setSelectedServer] = useState(null)
   const serversRequest = useRef(null)
   const hardwareRequest = useRef(null)
-  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'light')
+  const timingRequest = useRef(null)
+  const [timing, setTiming] = useState({ status: 'loading' })
+  const [theme, setTheme] = useState(() => localStorage.getItem('theme') === 'light' ? 'light' : 'dark')
+  const [palette, setPalette] = useState(() => {
+    const stored = localStorage.getItem('palette')
+    return Object.hasOwn(PALETTES, stored) ? stored : 'navy'
+  })
+  const exitDialog = useRef(null)
+  const [exitBusy, setExitBusy] = useState(false)
+  const [exitError, setExitError] = useState(null)
+  const [exited, setExited] = useState(false)
 
   const toggleTheme = useCallback(() => {
-    setTheme(prev => {
-      const next = prev === 'light' ? 'dark' : 'light'
-      localStorage.setItem('theme', next)
-      document.documentElement.setAttribute('data-theme', next)
-      return next
-    })
+    setTheme(previous => previous === 'light' ? 'dark' : 'light')
   }, [])
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme)
-  }, [theme])
+    document.documentElement.dataset.theme = theme
+    document.documentElement.dataset.palette = palette
+    localStorage.setItem('theme', theme)
+    localStorage.setItem('palette', palette)
+  }, [theme, palette])
 
   useEffect(() => {
     api.about().then(r => setVersion(r?.version ?? null)).catch(() => setVersion(null))
@@ -68,8 +78,10 @@ export default function App() {
       try {
         const r = await api.servers()
         setServers(r?.servers ?? [])
+        setServerStatus('ready')
         return true
       } catch {
+        setServerStatus('error')
         return false
       } finally {
         serversRequest.current = null
@@ -93,24 +105,47 @@ export default function App() {
     return hardwareRequest.current
   }, [])
 
+  const refreshTiming = useCallback(() => {
+    if (timingRequest.current) return timingRequest.current
+    timingRequest.current = api.lastTiming()
+      .then(sample => { setTiming({ status: 'ready', sample }); return true })
+      .catch(() => { setTiming({ status: 'error' }); return false })
+      .finally(() => { timingRequest.current = null })
+    return timingRequest.current
+  }, [])
+
+  const refreshSystem = useCallback(() =>
+    Promise.all([refreshHardware(), refreshServers()]), [refreshHardware, refreshServers])
+
   const refresh = async () => {
     setRefreshing(true)
     try {
-      const results = await Promise.all([refreshHardware(), refreshServers()])
-      const ok = results.every(Boolean)
-      notify(ok ? 'Hardware and server status refreshed.' : 'Refresh failed. Check the launcher connection.', !ok)
+      const results = await Promise.all([refreshSystem(), tab === 'dashboard' ? refreshTiming() : true])
+      const ok = results.flat().every(Boolean)
+      notify(ok ? 'Status refreshed.' : 'Refresh incomplete. Check the launcher connection.', !ok)
     } finally {
       setRefreshing(false)
     }
   }
 
   useEffect(() => {
-    refreshHardware()
-    refreshServers()
+    if (exited) return
+    refreshSystem()
+    if (tab === 'dashboard') {
+      refreshTiming()
+      const returnToDashboard = () => {
+        if (document.visibilityState === 'visible') {
+          refreshTiming()
+          refreshSystem()
+        }
+      }
+      document.addEventListener('visibilitychange', returnToDashboard)
+      return () => document.removeEventListener('visibilitychange', returnToDashboard)
+    }
     const t = setInterval(refreshServers, 3000)
     const hw = setInterval(refreshHardware, 6000)
     return () => { clearInterval(t); clearInterval(hw) }
-  }, [refreshServers, refreshHardware])
+  }, [refreshServers, refreshHardware, refreshTiming, refreshSystem, exited, tab])
 
   const goLaunch = useCallback((model) => {
     setLaunchModel(model)
@@ -124,65 +159,58 @@ export default function App() {
     setSelectedServer(server.id)
     setTab(current => current === 'favorites' ? 'servers' : current)
   }
-  const vramUsed = hardware?.total_vram_mb
-    ? ((hardware.gpus ?? []).reduce((sum, gpu) => sum + Math.max(0, gpu.vram_total_mb - gpu.vram_free_mb), 0) / 1024).toFixed(1)
-    : null
-  const vramTotal = hardware?.total_vram_mb
-    ? Math.round(hardware.total_vram_mb / 1024)
-    : null
+  const exit = async () => {
+    setExitBusy(true)
+    setExitError(null)
+    try {
+      await api.exit()
+      exitDialog.current.close()
+      setExited(true)
+    } catch (error) {
+      setExitError(error.message)
+    } finally {
+      setExitBusy(false)
+    }
+  }
+
+  if (exited) {
+    return <main className="exit-screen">
+      <div className="section exit-message">
+        <div className="brand-mark" aria-hidden="true" />
+        <h1>Launcher closed</h1>
+        <p className="muted">You can close this tab. Reopen Local LLM Launcher to return.</p>
+      </div>
+    </main>
+  }
 
   return (
     <div className="frame">
-      <aside className="sidebar">
-        <div className="sb-brand">
-          <div className="sb-brand-row">
-            <div className="sb-logo">LL</div>
-            <div className="sb-brand-text">
-              <div className="sb-brand-name">Local LLM</div>
-              <div className="sb-brand-sub">Launcher{version && ` v${version}`}</div>
-            </div>
-          </div>
-        </div>
-
-        <div className="sb-section">
-          <div className="sb-section-label">Navigation</div>
-        </div>
-        <nav className="sb-nav" aria-label="Main">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              className={`sb-btn ${t.submenu ? 'sb-submenu' : ''} ${tab === t.id ? 'active' : ''}`}
-              aria-current={tab === t.id ? 'page' : undefined}
-              onClick={() => setTab(t.id)}
-            >
-              <span className="sb-icon">{t.icon}</span>
+      <header className="masthead">
+        <button className="brand" onClick={() => setTab('dashboard')} aria-label="Local LLM Launcher dashboard">
+          <span className="brand-mark" aria-hidden="true" />
+          <span><strong>Local LLM</strong><small>Launcher{version && ` v${version}`}</small></span>
+        </button>
+        <nav className="primary-nav" aria-label="Main">
+          {TABS.map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              aria-current={tab === t.id ? 'page' : undefined}>
               {t.label}
-              {t.id === 'servers' && running > 0 && <span className="sb-badge">{running}</span>}
+              {t.id === 'servers' && running > 0 && <span className="nav-count">{running}</span>}
             </button>
           ))}
         </nav>
-
-        <div className="sb-spacer" />
-
-        <div className="sb-status">
-          <div className="sb-status-row">
-            <span className="sb-status-dot" />
-            <span className="sb-status-text">Active</span>
-            <span className="sb-status-val">{running} server{running !== 1 ? 's' : ''}</span>
-          </div>
-          {vramUsed && (
-            <div className="sb-status-row">
-              <span className="sb-status-dot" style={{ background: 'var(--accent)' }} />
-              <span className="sb-status-text">VRAM</span>
-              <span className="sb-status-val">{vramUsed} / {vramTotal} GB</span>
-            </div>
+        <div className="masthead-tools">
+          <ThemeToggle theme={theme} onToggle={toggleTheme} />
+          {['127.0.0.1', 'localhost'].includes(window.location.hostname) && (
+            <button className="sb-exit" onClick={() => { setExitError(null); exitDialog.current.showModal() }}>
+              Exit launcher
+            </button>
           )}
         </div>
-      </aside>
+      </header>
 
       <main className="main">
         <TopBar title={TABS.find(t => t.id === tab)?.label} breadcrumb={BREADCRUMBS[tab]}>
-          <ThemeToggle theme={theme} onToggle={toggleTheme} />
           <button className="topbar-btn topbar-btn-ghost" onClick={refresh} disabled={refreshing}
             aria-busy={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
           <button className="topbar-btn topbar-btn-primary" onClick={() => goLaunch(null)}>Launch a model</button>
@@ -190,20 +218,35 @@ export default function App() {
 
         <div className="content">
           {tab === 'dashboard' && (
-            <Dashboard hardware={hardware} servers={servers} setTab={setTab} notify={notify} />
+            <Dashboard hardware={hardware} servers={servers} serverStatus={serverStatus}
+              setTab={setTab} notify={notify} timing={timing} refreshSystem={refreshSystem} />
           )}
-          {tab === 'models' && <Models goLaunch={goLaunch} notify={notify} />}
+          {tab === 'models' && <Models goLaunch={goLaunch} notify={notify} openSettings={() => setTab('settings')} />}
           {tab === 'launch' && (
             <Launch key={launchKey} hardware={hardware} initialModel={launchModel} notify={notify}
               onLaunched={() => { refreshServers(); setTab('servers') }} />
           )}
           {tab === 'favorites' && <Favorites onLaunched={favoriteLaunched} onEdit={goLaunch} notify={notify} />}
-          {tab === 'servers' && <Servers servers={servers} refresh={refreshServers} notify={notify} selectedServer={selectedServer} />}
+          {tab === 'servers' && <Servers servers={servers} serverStatus={serverStatus} refresh={refreshServers}
+            goLaunch={goLaunch} notify={notify} selectedServer={selectedServer} />}
           {tab === 'benchmarks' && <Benchmarks />}
-          {tab === 'settings' && <Settings hardware={hardware} notify={notify} />}
+          {tab === 'settings' && <Settings hardware={hardware} notify={notify} palette={palette} onPalette={setPalette}
+            theme={theme} onTheme={setTheme} />}
         </div>
       </main>
 
+      <dialog className="exit-dialog" ref={exitDialog} aria-labelledby="exit-title"
+        onCancel={event => { if (exitBusy) event.preventDefault() }}>
+        <h2 id="exit-title">Exit launcher?</h2>
+        <p className="muted">Servers started outside the launcher will keep running.</p>
+        {exitError && <p role="alert" className="inline-error">{exitError}</p>}
+        <div className="row exit-actions">
+          <button className="btn btn-ghost" type="button" autoFocus disabled={exitBusy}
+            onClick={() => exitDialog.current.close()}>Cancel</button>
+          <button className="btn btn-danger" type="button" disabled={exitBusy}
+            onClick={exit}>{exitBusy ? 'Exiting…' : 'Exit launcher'}</button>
+        </div>
+      </dialog>
       <Toast toast={toast} onDone={() => setToast(null)} />
     </div>
   )

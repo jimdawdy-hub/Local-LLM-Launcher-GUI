@@ -206,9 +206,17 @@ class UpdateManager:
                          ['git', 'checkout', '--detach', check['revision']]):
                 self._run(argv, source, env)
             if engine == 'llamacpp':
-                self._run(['cmake', '-S', '.', '-B', 'build', '-DCMAKE_BUILD_TYPE=Release',
-                           '-DLLAMA_BUILD_TESTS=OFF',
-                           '-DGGML_CUDA=' + ('ON' if check['backend'] == 'cuda' else 'OFF')], source, env)
+                cuda = check['backend'] == 'cuda'
+                options = ['-DCMAKE_BUILD_TYPE=Release', '-DLLAMA_BUILD_TESTS=OFF',
+                           '-DGGML_CUDA=' + ('ON' if cuda else 'OFF')]
+                if cuda:
+                    # Compile kernels for each installed GPU, including older cards in mixed systems.
+                    caps = self._capture(['nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader']).splitlines()
+                    if not caps or not all(re.fullmatch(r'\d+\.\d', cap.strip()) for cap in caps):
+                        raise RuntimeError('Could not determine the NVIDIA GPU compute capabilities for this build.')
+                    archs = sorted({cap.strip().replace('.', '') for cap in caps}, key=int)
+                    options.append('-DCMAKE_CUDA_ARCHITECTURES=' + ';'.join(archs))
+                self._run(['cmake', '-S', '.', '-B', 'build', *options], source, env)
                 self._run(['cmake', '--build', 'build', '--config', 'Release', '--target',
                            'llama-server', '--parallel', str(check['jobs'])], source, env)
                 binary = source / 'build/bin/llama-server'

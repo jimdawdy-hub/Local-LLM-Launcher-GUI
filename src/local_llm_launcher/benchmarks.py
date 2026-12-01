@@ -5,6 +5,9 @@ import math
 import re
 from typing import Iterable
 
+LLAMA_ENGINES = ("llamacpp", "ikllama")
+SUPPORTED_ENGINES = (*LLAMA_ENGINES, "vllm", "vllm-native", "vllm-docker")
+
 _NUMBER = r"\d+(?:\.\d+)?"
 _TIMING = re.compile(rf"\b(?P<phase>prompt eval|eval) time\s*=\s*(?P<ms>{_NUMBER}) ms\s*/\s*(?P<tokens>\d+) (?:tokens|runs)\b")
 _THROUGHPUT = re.compile(rf"Avg (?P<phase>prompt|generation) throughput:\s*(?P<tps>{_NUMBER}) tokens/s\b")
@@ -13,7 +16,7 @@ _THROUGHPUT = re.compile(rf"Avg (?P<phase>prompt|generation) throughput:\s*(?P<t
 def summarize(lines: Iterable[str], engine: str) -> dict:
     totals = {phase: {"tokens": 0, "ms": 0.0, "rates": 0.0, "samples": 0}
               for phase in ("prefill", "generation")}
-    llama = engine == "llamacpp"
+    llama = engine in LLAMA_ENGINES
     for line in lines:
         for match in (_TIMING if llama else _THROUGHPUT).finditer(line):
             phase = "prefill" if match["phase"] in ("prompt eval", "prompt") else "generation"

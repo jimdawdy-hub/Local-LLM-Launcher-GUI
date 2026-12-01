@@ -7,6 +7,7 @@ export default defineConfig({
   build: {
     outDir: '../src/local_llm_launcher/static',
     emptyOutDir: true,
+    license: { fileName: 'assets/frontend-licenses.txt' },
   },
   server: {
     proxy: {

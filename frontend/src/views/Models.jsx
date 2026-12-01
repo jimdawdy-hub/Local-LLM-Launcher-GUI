@@ -2,24 +2,26 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, gb } from '../api.js'
 import { StatusBadge } from '../components.jsx'
 
-const FIT_TEXT = { green: 'Fits', yellow: 'Tight', red: "Won't fit" }
-const FIT_LEVEL = { green: 'green', yellow: 'amber', red: 'red' }
-
 function InstalledCard({ model, goLaunch }) {
+  const cached = model.source === 'hf-cache'
+  const title = cached ? model.repo_id : model.repo_id.split(/[\\/]/).pop()
   return (
-    <div className="modelcard">
-      <StatusBadge level={FIT_LEVEL[model.fit] || 'neutral'}>{FIT_TEXT[model.fit] || 'Unknown'}</StatusBadge>
-      <div style={{ flex: 1 }}>
-        <div className="title">
-          <a href={`https://huggingface.co/${model.repo_id}`} target="_blank" rel="noreferrer">{model.repo_id}</a>
-        </div>
+    <div className="modelcard local-model">
+      <div className="local-model-label">
+        <div className="title">{cached
+          ? <a href={`https://huggingface.co/${model.repo_id}`} target="_blank" rel="noreferrer">{title}</a>
+          : title}</div>
         <div className="meta small muted">
-          <StatusBadge>{model.format}</StatusBadge>
-          {model.quant && <StatusBadge>{model.quant}</StatusBadge>}
-          <span className="mono">{model.size_gb} GB</span>
+          <span>{model.format === 'gguf' ? 'GGUF' : model.format}</span>
+          {model.quant && <span>{model.quant}</span>}
+          <span>{model.size_gb} GB</span>
+          <span>{cached ? 'Hugging Face cache' : 'Local folder'}</span>
         </div>
+        {!cached && <code className="local-path" title={model.path}>{model.path}</code>}
       </div>
-      <button className="btn btn-primary sm" onClick={() => goLaunch(model)}>Launch…</button>
+      <div className="model-actions">
+        <button className="btn btn-secondary sm" onClick={() => goLaunch(model)}>Configure launch</button>
+      </div>
     </div>
   )
 }
@@ -129,17 +131,26 @@ function PickFileModal({ repo, onClose, onStart }) {
   )
 }
 
-export default function Models({ goLaunch, notify }) {
+export default function Models({ goLaunch, notify, openSettings }) {
   const [models, setModels] = useState(null)
+  const [localQuery, setLocalQuery] = useState('')
+  const [scanning, setScanning] = useState(true)
+  const [scanError, setScanError] = useState(false)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState(null)
   const [searching, setSearching] = useState(false)
   const [pickRepo, setPickRepo] = useState(null)
   const [downloads, setDownloads] = useState([])
   const completedDownloads = useRef(new Set())
+  const modelRequest = useRef(null)
 
   const refreshModels = useCallback(() => {
-    api.models().then((r) => setModels(r?.models ?? [])).catch(() => setModels([]))
+    if (modelRequest.current) return modelRequest.current
+    setScanning(true)
+    setScanError(false)
+    modelRequest.current = api.models().then(r => setModels(r.models)).catch(() => setScanError(true))
+      .finally(() => { setScanning(false); modelRequest.current = null })
+    return modelRequest.current
   }, [])
 
   useEffect(() => {
@@ -190,15 +201,43 @@ export default function Models({ goLaunch, notify }) {
   }
 
   const active = downloads.filter((d) => d.status !== 'done')
+  const filter = localQuery.trim().toLowerCase()
+  const visible = models?.filter(m => [m.repo_id, m.path, m.format, m.quant]
+    .some(value => value?.toLowerCase().includes(filter))) ?? []
 
   return (
     <>
+      <section className="section" aria-labelledby="installed-models">
+        <div className="section-head library-header">
+          <div>
+            <h2 id="installed-models">Installed models</h2>
+            {models && <p className="section-subtitle">{models.length} found on this computer</p>}
+          </div>
+          <div className="section-actions">
+            <button className="btn btn-ghost sm" onClick={openSettings}>Model folders</button>
+            <button className="btn btn-secondary sm" onClick={refreshModels} disabled={scanning}>
+              {scanning ? 'Scanning…' : 'Rescan'}
+            </button>
+          </div>
+        </div>
+        <div className="library-body">
+          {scanError && <p className="inline-error" role="status">Could not scan model files. Check your folders or try Rescan.</p>}
+          {!models && scanning && <p className="muted" role="status">Looking for local files…</p>}
+          {models?.length > 0 && <input className="local-search" type="search" value={localQuery}
+            onChange={event => setLocalQuery(event.target.value)} placeholder="Filter installed models" aria-label="Filter installed models" />}
+          {models?.length === 0 && !scanError && <p className="muted">Add a model folder or download a model below.</p>}
+          {models?.length > 0 && visible.length === 0 && <p className="muted">No installed models match your filter.</p>}
+          <div className="stack">
+            {visible.map(m => <InstalledCard key={m.repo_id + m.path} model={m} goLaunch={goLaunch} />)}
+          </div>
+        </div>
+      </section>
       {/* SEARCH */}
       <div className="section">
         <div className="section-head">
           <div>
-            <div className="section-title">Get a new model</div>
-            <div className="section-subtitle">Search huggingface.co for models to download</div>
+            <h2>Download models</h2>
+            <div className="section-subtitle">Search Hugging Face</div>
           </div>
         </div>
         <div style={{ padding: '14px 20px' }}>
@@ -229,27 +268,6 @@ export default function Models({ goLaunch, notify }) {
           </div>
         </div>
       )}
-
-      {/* INSTALLED */}
-      <div className="section">
-        <div className="section-head">
-          <div>
-            <div className="section-title">Installed on this computer</div>
-          </div>
-        </div>
-        <div style={{ padding: '14px 20px' }}>
-          {models === null && <p className="muted">Scanning…</p>}
-          {models?.length === 0 && (
-            <div className="empty">
-              No models yet. Search above to download your first one — a small GGUF model
-              (e.g. "Qwen3 4B GGUF") is a good start.
-            </div>
-          )}
-          <div className="stack">
-            {models?.map((m) => <InstalledCard key={m.repo_id + m.path} model={m} goLaunch={goLaunch} />)}
-          </div>
-        </div>
-      </div>
 
       <PickFileModal repo={pickRepo} onClose={() => setPickRepo(null)} onStart={startDownload} />
     </>

@@ -38,8 +38,8 @@ def test_cli_passes_allow_host_through(monkeypatch):
 
     seen = {}
     monkeypatch.setattr(app_module, "create_app",
-                        lambda extra_allowed_hosts=(): seen.setdefault("hosts", list(extra_allowed_hosts)))
-    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: seen.setdefault("host", kw.get("host")))
+                        lambda extra_allowed_hosts=(), **kwargs: seen.setdefault("hosts", list(extra_allowed_hosts)))
+    monkeypatch.setattr(uvicorn.Server, "run", lambda server: seen.setdefault("host", server.config.host))
     monkeypatch.setattr("sys.argv", ["local-llm-launcher", "--no-browser", "--port", "18765",
                                      "--allow-host", TAILNET, "--allow-host", "other.ts.net"])
     cli.main()

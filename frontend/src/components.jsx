@@ -20,6 +20,16 @@ export function StatusBadge({ level = 'neutral', children }) {
   )
 }
 
+export function ServerState({ server }) {
+  if (!server.running) {
+    return <StatusBadge level="red">Stopped{server.exit_code != null && ` (exit ${server.exit_code})`}</StatusBadge>
+  }
+  if (server.healthy) return <StatusBadge level="green">Ready</StatusBadge>
+  if (server.managed === false && !server.port) return <StatusBadge>Detected</StatusBadge>
+  if (server.managed === false && server.healthy == null) return <StatusBadge>Listening</StatusBadge>
+  return <StatusBadge level="amber">Starting</StatusBadge>
+}
+
 export function Toast({ toast, onDone }) {
   useEffect(() => {
     if (!toast) return
@@ -55,26 +65,6 @@ export function RingGauge({ percent = 0, color = 'var(--go)', label, size = 48 }
   )
 }
 
-export function MetricCard({ colorClass, label, icon, value, unit, sub, change, changeDir }) {
-  return (
-    <div className={`metric-card ${colorClass || ''}`}>
-      <div className="metric-header">
-        <span className="metric-label">{label}</span>
-        {icon && <span className={`metric-icon ${colorClass === 'green' ? 'green' : colorClass === 'amber' ? 'amber' : 'blue'}`}>{icon}</span>}
-      </div>
-      <div className="metric-value">
-        {value} {unit && <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--ink-3)' }}>{unit}</span>}
-      </div>
-      {sub && <div className="metric-sub">{sub}</div>}
-      {change && (
-        <div className="metric-sub">
-          <span className={`metric-change ${changeDir || 'up'}`}>{change}</span>
-        </div>
-      )}
-    </div>
-  )
-}
-
 export function FitVerdict({ overall }) {
   if (!overall) return null
   const word = { green: 'GO', yellow: 'CAUTION', red: 'NO-GO' }[overall.level]
@@ -96,7 +86,7 @@ export function TopBar({ title, breadcrumb, children }) {
     <div className="topbar">
       <div className="topbar-left">
         <div>
-          <div className="topbar-title">{title}</div>
+          <h1 className="topbar-title">{title}</h1>
           {breadcrumb && <div className="topbar-breadcrumb">{breadcrumb}</div>}
         </div>
       </div>
@@ -108,7 +98,7 @@ export function TopBar({ title, breadcrumb, children }) {
 export function ThemeToggle({ theme, onToggle }) {
   return (
     <button className="theme-toggle" onClick={onToggle} aria-label="Toggle theme" title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}>
-      {theme === 'light' ? '🌙' : '☀️'}
+      <span className="theme-glyph" aria-hidden="true" />
     </button>
   )
 }

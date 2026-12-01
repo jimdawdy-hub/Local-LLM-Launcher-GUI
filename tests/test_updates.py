@@ -263,3 +263,25 @@ def test_version_check_allows_cold_engine_import(tmp_path, monkeypatch):
     manager._run(['cmake', '--build'], tmp_path, {})
     assert timeouts['--version'] >= 120
     assert timeouts['--build'] == 7200
+
+
+def test_cuda_build_targets_every_installed_gpu(tmp_path, monkeypatch):
+    manager = UpdateManager(Settings(tmp_path))
+    monkeypatch.setattr(manager, '_requirements', lambda engine: ([], 'cuda', 2))
+    monkeypatch.setattr(manager, '_capture', lambda argv: '8.9\n7.5\n7.5' if argv[0] == 'nvidia-smi' else SHA)
+    check = manager.check('llamacpp')
+    configure = []
+
+    def run(argv, cwd, env):
+        if argv[:2] == ['cmake', '-S']:
+            configure.extend(argv)
+        if '--build' in argv:
+            binary = cwd / 'build/bin/llama-server'
+            binary.parent.mkdir(parents=True)
+            binary.touch(mode=0o755)
+
+    monkeypatch.setattr(manager, '_run', run)
+    manager.start(check['check_id'])
+    manager.thread.join(2)
+    assert manager.status()['state'] == 'complete'
+    assert '-DCMAKE_CUDA_ARCHITECTURES=75;89' in configure

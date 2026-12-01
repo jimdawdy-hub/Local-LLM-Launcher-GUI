@@ -24,7 +24,7 @@ try {
         const hw = await (await original(path, options)).json();
         return Response.json({...hw, engines:{...hw.engines, llamacpp_path:'/fake/llama-server'}});
       }
-      if (path === '/api/models') return Response.json({models:[model]});
+      if (path === '/api/models?include_fit=false') return Response.json({models:[model]});
       if (path.startsWith('/api/presets')) return Response.json({presets:[{name:'Test',config:{}}]});
       if (path === '/api/advise') return Response.json({overall:verdict, budget:{needed_gb:40, available_gb:29}, flags:{}});
       if (path === '/api/servers' && options?.method === 'POST') {

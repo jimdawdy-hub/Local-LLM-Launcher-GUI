@@ -2,6 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from local_llm_launcher import catalog
 from local_llm_launcher.app import create_app
 
 
@@ -27,9 +28,10 @@ def test_about_credits_vllm_cli(client):
 def test_models_list(client):
     r = client.get("/api/models")
     assert r.status_code == 200
+    launch_modes = (set(catalog.ENGINES) - {"vllm"}) | {"vllm-native", "vllm-docker"}
     for m in r.json()["models"]:
         assert m["fit"] in ("green", "yellow", "red")
-        assert m["recommended_engine"] in ("vllm-native", "vllm-docker", "llamacpp", "sglang", "tgi")
+        assert m["recommended_engine"] in launch_modes
 
 
 def test_recommended_engine_matches_launch_default_priority():

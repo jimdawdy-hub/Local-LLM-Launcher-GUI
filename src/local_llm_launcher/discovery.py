@@ -8,17 +8,21 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-DEFAULT_HF_HUB = Path.home() / ".cache" / "huggingface" / "hub"
+from huggingface_hub.constants import HF_HUB_CACHE
+
+DEFAULT_HF_HUB = Path(HF_HUB_CACHE)
 
 _WEIGHT_EXTS = (".safetensors", ".bin", ".gguf", ".pt")
 
 # Matches "8B", "27b", "3.5B" preceded by - _ . or start; avoids matching e.g. "A3B" active-params suffix.
 _PARAM_RE = re.compile(r"(?:^|[-_./ ])(\d{1,3}(?:\.\d)?)\s?[bB](?:$|[-_. ])")
 _GGUF_QUANT_RE = re.compile(r"(?:^|[-_.])((?:I?Q\d[A-Z0-9_]*)|(?:[Ff](?:16|32))|(?:[Bb][Ff]16))(?:$|[-_.])")
+_GGUF_SHARD_RE = re.compile(r"(.+)-(\d{5})-of-(\d{5})", re.IGNORECASE)
 
 
 @dataclass
@@ -106,8 +110,7 @@ def _read_config(snap: Path) -> Dict[str, Any]:
 
 def _file_size(p: Path) -> int:
     try:
-        # st_size of a symlink target (HF cache snapshots symlink into blobs/)
-        return p.resolve().stat().st_size
+        return p.stat().st_size
     except OSError:
         return 0
 
@@ -213,29 +216,41 @@ def scan_hf_cache(hub_dir: Union[str, Path, None] = None) -> List[LocalModel]:
 
 
 def scan_gguf_folder(folder: Union[str, Path]) -> List[LocalModel]:
-    root = Path(folder).expanduser()
+    root = Path(folder).expanduser().absolute()
     if not root.is_dir():
         return []
+    # Don't follow child directory symlinks into unrelated trees or loops.
+    weights = {f: size for f in root.rglob("*") if f.suffix.lower() == ".gguf"
+               and "mmproj" not in f.name.lower() and f.is_file() and (size := _file_size(f))}
     models: List[LocalModel] = []
-    for f in sorted(root.rglob("*.gguf")):
-        if not f.is_file():
-            continue
-        size = _file_size(f)
+    for f in sorted(weights):
+        size = weights[f]
+        name = f.stem
+        if shard := _GGUF_SHARD_RE.fullmatch(name):
+            name, part, total = shard.groups()
+            if part != "00001" or int(total) < 1:
+                continue
+            sizes = [weights.get(f.with_name(f"{name}-{i:05d}-of-{total}{f.suffix}"), 0)
+                     for i in range(1, int(total) + 1)]
+            if not all(sizes):
+                continue
+            size = sum(sizes)
+        quant = guess_gguf_quant(name + ".gguf")
         models.append(LocalModel(
-            repo_id=f.stem,
+            repo_id=name,
             path=str(f),
             format="gguf",
             size_bytes=size,
             source="folder",
-            quant=guess_gguf_quant(f.name),
+            quant=quant,
             gguf_files=[{
                 "filename": f.name,
                 "path": str(f),
                 "size_bytes": size,
                 "size_gb": round(size / (1024**3), 2),
-                "quant": guess_gguf_quant(f.name),
+                "quant": quant,
             }],
-            param_count_b=guess_param_count_b(f.stem),
+            param_count_b=guess_param_count_b(name),
         ))
     return models
 
@@ -264,8 +279,29 @@ def scan_tabby_models(root: Path) -> List[LocalModel]:
 
 def list_installed(extra_gguf_folders: Optional[List[str]] = None) -> List[LocalModel]:
     models = scan_hf_cache()
-    for folder in extra_gguf_folders or []:
-        models.extend(scan_gguf_folder(folder))
+    seen_files = {Path(f["path"]).resolve() for model in models for f in model.gguf_files
+                  if f["size_bytes"] > 0}
+    seen_ids = {model.repo_id for model in models}
+    home = Path.home()
+    if sys.platform == "darwin":
+        cache_home = home / "Library" / "Caches"
+    elif os.name == "nt":
+        cache_home = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    else:
+        cache_home = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache")
+    llama_cache = os.environ.get("LLAMA_CACHE") or cache_home / "llama.cpp"
+    folders = [home / "models", llama_cache, *(extra_gguf_folders or [])]
+    roots = dict.fromkeys(Path(folder).expanduser().resolve() for folder in folders)
+    for root in roots:
+        for model in scan_gguf_folder(root):
+            path = Path(model.path).resolve()
+            if path in seen_files:
+                continue
+            seen_files.add(path)
+            if model.repo_id in seen_ids:
+                model.repo_id = model.path
+            seen_ids.add(model.repo_id)
+            models.append(model)
     return models
 
 

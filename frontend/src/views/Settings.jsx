@@ -1,3 +1,4 @@
+import { PALETTES } from '../palettes.js'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 
@@ -24,7 +25,7 @@ uv pip install 'sglang==0.5.22'`
 
 const TGI_INSTALL = `docker pull ghcr.io/huggingface/text-generation-inference:3.3.7`
 
-export default function Settings({ hardware, notify }) {
+export default function Settings({ hardware, notify, palette, onPalette, theme, onTheme }) {
   const [settings, setSettings] = useState(null)
   const [token, setToken] = useState('')
   const [clearToken, setClearToken] = useState(false)
@@ -152,6 +153,21 @@ export default function Settings({ hardware, notify }) {
 
   return (
     <>
+      <section className="section" aria-labelledby="appearance-title">
+        <div className="section-head"><h2 id="appearance-title" className="section-title">Appearance</h2></div>
+        <div className="appearance-controls">
+          <label>Color theme
+            <select value={palette} onChange={event => onPalette(event.target.value)}>
+              {Object.entries(PALETTES).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+            </select>
+          </label>
+          <label>Mode
+            <select value={theme} onChange={event => onTheme(event.target.value)}>
+              <option value="light">Day</option><option value="dark">Night</option>
+            </select>
+          </label>
+        </div>
+      </section>
       <form className="section" onSubmit={save}>
         <div className="section-head">
           <div>
@@ -186,13 +202,13 @@ export default function Settings({ hardware, notify }) {
           </div>
 
           <div>
-            <h3>Extra GGUF folders</h3>
+            <h3>Model folders</h3>
             <p className="small muted" style={{ margin: '4px 0 8px' }}>
-              If you keep .gguf model files outside the standard download cache, list those
-              folders here (one per line) and they'll show up on the Models tab.
+              The library scans ~/models and the Hugging Face and llama.cpp caches. Add other
+              GGUF folders here, one path per line. Subfolders are scanned too.
             </p>
-            <textarea rows={3} value={folders} onChange={(e) => setFolders(e.target.value)}
-              placeholder={'/home/you/models\n/mnt/storage/gguf'}
+            <textarea rows={3} value={folders} aria-label="Additional GGUF folders" onChange={(e) => setFolders(e.target.value)}
+              placeholder={'/mnt/storage/gguf'}
               style={{ width: '100%', maxWidth: 560, fontFamily: 'var(--font-mono)', fontSize: 12.5 }} />
           </div>
 
@@ -340,6 +356,11 @@ export default function Settings({ hardware, notify }) {
           <p className="small muted">
             Local-LLM-Launcher-GUI {about?.version && `v${about.version}`} — a friendly way to run
             large language models on your own computer.
+          </p>
+          <p className="small">
+            <a href="/assets/frontend-licenses.txt" target="_blank" rel="noreferrer">Frontend licenses</a>
+            {' · '}
+            <a href="/assets/font-licenses.txt" target="_blank" rel="noreferrer">Font licenses</a>
           </p>
           {about?.credits?.map((c) => (
             <p key={c.url} className="small" style={{ padding: '3px 0' }}>

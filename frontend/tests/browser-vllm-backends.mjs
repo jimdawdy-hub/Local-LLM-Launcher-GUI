@@ -23,7 +23,7 @@ try {
         return Response.json({...hw, gpus:[{index:0,name:'Example GPU',compute_capability:'12.0',vram_total_mb:16384,vram_free_mb:15000}],
           engines:{...hw.engines,vllm_native:true,vllm_docker:true}});
       }
-      if (path === '/api/models') return Response.json({models:[model]});
+      if (path === '/api/models?include_fit=false') return Response.json({models:[model]});
       if (path.startsWith('/api/presets')) return Response.json({presets:[{name:'Automatic',config:{}}]});
       if (path === '/api/advise') {
         submitted = JSON.parse(options.body);

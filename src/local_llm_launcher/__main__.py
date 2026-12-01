@@ -53,7 +53,13 @@ def serve(args: argparse.Namespace) -> None:
     if not args.no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     print(f"Local-LLM-Launcher-GUI running at {url}  (Ctrl+C to quit)")
-    uvicorn.run(app_module.create_app(extra_allowed_hosts=args.allow_host), host="127.0.0.1", port=port, log_level="warning", proxy_headers=False)
+    def exit_server() -> None:
+        server.should_exit = True
+
+    application = app_module.create_app(extra_allowed_hosts=args.allow_host, on_exit=exit_server)
+    server = uvicorn.Server(uvicorn.Config(application, host="127.0.0.1", port=port,
+                                            log_level="warning", proxy_headers=False))
+    server.run()
 
 
 if __name__ == "__main__":

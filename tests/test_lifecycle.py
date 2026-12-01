@@ -3,6 +3,7 @@ import subprocess
 import sys
 
 import psutil
+import pytest
 
 from local_llm_launcher.engines.base import LocalServer
 
@@ -59,3 +60,18 @@ def test_genuine_record_reports_running(tmp_path):
     finally:
         proc.terminate()
         proc.wait()
+
+
+@pytest.mark.parametrize("offset", [None, 0.25])
+def test_stop_preserves_process_without_matching_creation_time(tmp_path, offset):
+    with subprocess.Popen(SLEEP) as proc:
+        try:
+            created = psutil.Process(proc.pid).create_time()
+            recorded = None if offset is None else created - offset
+            server = LocalServer.from_record(RECORD(pid=proc.pid, pid_create_time=recorded), tmp_path)
+            assert not server.is_running()
+            assert server.stop(timeout=2)
+            assert proc.poll() is None
+        finally:
+            if proc.poll() is None:
+                proc.terminate()

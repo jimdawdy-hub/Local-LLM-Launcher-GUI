@@ -24,7 +24,7 @@ try {
           engines:{...hw.engines, llamacpp_path:'/fake/llama-server'},
           llama_devices:[0,1,2].map(n=>({name:'CUDA'+n,description:'Synthetic GPU'}))});
       }
-      if (path === '/api/models') return Response.json({models:[model]});
+      if (path === '/api/models?include_fit=false') return Response.json({models:[model]});
       if (path.startsWith('/api/presets')) return Response.json({presets:[{name:'Test',config:{split_mode:'layer'}}]});
       if (path === '/api/advise') {
         submitted = JSON.parse(options.body);
@@ -46,7 +46,7 @@ try {
     }
     [...document.querySelectorAll('nav button')].find(b=>b.textContent.endsWith('Launch')).click();
     await wait(700);
-    check(document.body.innerText.includes('2 allowed node(s)'), 'Two-node topology missing');
+    check(document.body.innerText.split('NUMA nodes')[1]?.split('numactl')[0].includes(': 2.'), 'Two-node topology missing');
     const advanced = document.querySelector('details');
     if (advanced) advanced.open = true;
     const set = (label, value) => {

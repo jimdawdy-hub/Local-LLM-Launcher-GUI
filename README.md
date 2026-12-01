@@ -19,8 +19,8 @@
 
 A friendly, browser-based control panel for downloading and running large
 language models ("LLMs" — the AI models behind chatbots like ChatGPT, except
-running on **your own computer**) using **vLLM**, **llama.cpp**, **SGLang**, or
-**Hugging Face TGI**.
+running on **your own computer**) using **llama.cpp**, **ik_llama.cpp**, **vLLM**,
+**ExLlamaV3 via TabbyAPI**, **SGLang**, or **Hugging Face TGI**.
 Built for people who don't want to memorize cryptic command-line flags or spend
 an afternoon guessing why a model won't load.
 
@@ -30,13 +30,15 @@ plain-English explanation. A live "fuel gauge" shows whether the model will
 fit *before* you click launch. If a launch fails anyway, the app translates
 the error into something you can actually act on.
 
-![Dashboard screenshot](docs/images/dashboard.png)
+## What's new in 0.6.5
 
-> **Experimental branch:** SGLang and TGI support live on
-> [`experimental/sglang-integration`](https://github.com/jimdawdy-hub/Local-LLM-Launcher-GUI/tree/experimental/sglang-integration).
-> The branch is launcher v0.6.0. SGLang options were checked against
-> v0.5.22, but a live model run still depends on your GPU and installed packages.
-> Hugging Face archived TGI in March 2026; its final release is v3.3.7.
+The dashboard finds model servers you started in a terminal, shows how much
+memory each GPU uses, and reports prompt and generation speeds for the last
+measured call. You can chat with a running model directly in the launcher.
+
+![Dashboard showing a running llama.cpp server, two GPU memory bars, and separate decode and prefill gauges](docs/images/dashboard.png)
+
+*The screenshot uses example hardware and timing data.*
 
 ---
 
@@ -134,8 +136,8 @@ Open a terminal (on Windows: search for "Command Prompt" or "PowerShell"; on
 Mac: search for "Terminal"; on Linux: you know where it is) and run:
 
 ```bash
-# 1. Get the code
-git clone https://github.com/jimdawdy-hub/Local-LLM-Launcher-GUI
+# 1. Get release 0.6.5
+git clone --branch v0.6.5 https://github.com/jimdawdy-hub/Local-LLM-Launcher-GUI
 cd Local-LLM-Launcher-GUI
 
 # 2. (Recommended) create an isolated Python environment
@@ -149,15 +151,18 @@ pip install .
 local-llm-launcher
 ```
 
-Your web browser should open automatically to `http://127.0.0.1:8765`. If it
-doesn't, open that address yourself. **This only runs on your own computer —
-nothing is sent anywhere else**, and no other device on your network can reach
-it. (Model servers and Open WebUI follow the same loopback-only rule unless
-you turn on the **LAN access** toggle in Settings, which binds them to
-`0.0.0.0` for other devices on your network.) If port 8765 is already in use,
-the app automatically picks the next free port and tells you in the terminal.
+You can also install the wheel in a Python environment with
+`python -m pip install local_llm_launcher_gui-0.6.5-py3-none-any.whl`.
+Download the wheel from the [0.6.5 release](https://github.com/jimdawdy-hub/Local-LLM-Launcher-GUI/releases/tag/v0.6.5).
 
-To stop the app, go back to the terminal window and press `Ctrl+C`.
+Your browser opens at `http://127.0.0.1:8765`. If that port is busy, the
+launcher prints the address it chose. The launcher listens on loopback.
+Model servers and Open WebUI also default to loopback. To share them with
+other devices on your network, enable **LAN access** in Settings.
+
+To close the launcher, choose **Exit launcher** on the launcher
+computer. First stop launcher-managed model servers and Open WebUI, and let
+any downloads or builds finish. Servers you started separately keep running.
 
 **Reaching it from your other devices through Tailscale (optional).** The app
 still listens only on this computer; Tailscale's `serve` feature forwards your
@@ -174,37 +179,41 @@ repeated. Engine source updates stay available only from the computer itself.
 
 ## Using it — the short version
 
-1. **Dashboard** — confirms the app can see your hardware (GPU, memory) and
-   which engines it found, with installed and latest GitHub release versions.
-   There's also a one-click
-   launcher for **[Open WebUI](https://github.com/open-webui/open-webui)** — a
-   polished chat interface — right under "Running now." If it's not installed,
-   the button is greyed out with the install command ready to copy; if it is,
-   clicking it starts Open WebUI, connects it to whatever models you have
-   running, and opens it in your browser automatically.
-2. **Models** — search for a model on HuggingFace (the most popular library of
-   AI models) and download it, or see what you've already got. Each model
-   shows whether it'll **Fit**, be **Tight**, or **Won't fit** on your
-   hardware. When a model ships the same weights in several formats, only the
-   copy vLLM loads (safetensors, not older `.bin` files) is downloaded and
-   counted.
-   ![Models screenshot](docs/images/models.png)
-3. **Launch** — pick a model, pick a preset (or leave it on *Safe*), and read
-   the big green/yellow/red verdict at the top. Every setting below it has a
-   plain-English explanation and its own status light. For models that can
-   also see images or hear audio, a **Text-only mode** toggle skips loading
-   that part to free up memory for chat. When it's green, hit **Launch**.
-   Under **Advanced**, there's also a **KV cache to system RAM** option for
-   edge cases where the model fits on the GPU but conversation memory doesn't
-   — it comes with a clear speed penalty warning.
-   ![Launch screenshot](docs/images/launch.png)
-4. **Servers** — see your running model, copy its address to use in other
-   apps, watch its logs, or try it right there with the built-in test chat.
-   If something failed, this page explains why in plain language.
-5. **Settings** — add your HuggingFace account token (only needed for
-   models that require accepting a license), point the app at extra model
-   folders, or fix the path to `llama-server` if it wasn't found
-   automatically.
+1. **Models** lists installed models from the Hugging Face cache, `~/models`,
+   the llama.cpp cache, and folders you add in **Model folders**. Choose
+   **Rescan** after copying weights. You can filter the list by name or search
+   Hugging Face for a download. Keep all parts of a split GGUF together.
+2. **Launch** lets you pick a model and a preset. Check the memory estimate
+   and the advice for your hardware before you choose **Launch**. For a
+   multimodal model, **Text-only mode** frees memory for text chat. Under
+   **Advanced**, **KV cache to system RAM** can make room for a larger
+   context at the cost of speed.
+3. **Servers** shows launcher-managed servers and recognized external
+   processes. Open the running server's **Model chat** to send a message, or
+   copy its endpoint for another client. Use **Stop Model** to stop a
+   detected server owned by your account. Failed launches retain their logs.
+4. **Dashboard** shows active inference engines. Expand **Inference engines**
+   to see the other installed engines. Each GPU bar shows used and total
+   memory in GiB. **Clear GPU** lists the model servers it can stop and asks
+   for confirmation. Stopping them releases their GPU allocations. Other
+   programs keep their allocations.
+5. **Inference speed** shows how fast the last measured call processed the
+   prompt (**Prefill**) and generated the answer (**Decode**). Each gauge
+   uses up to the last 10 seconds of its phase when the engine provides
+   samples. Longer phases with only totals show **Full-phase average**.
+   Missing measurements show **Timing unavailable**. The dashboard reads
+   these values when you open it, return to it, or click **Refresh**.
+6. **Model chat** on the dashboard shares the running server's conversation
+   with **Servers** in the same browser tab. You can also start a separately
+   installed Open WebUI from the dashboard.
+7. **Benchmarks** compares saved measurements. After a chat finishes, choose
+   **Benchmark** on that server's card in **Servers**. For llama.cpp and
+   ik_llama.cpp, the benchmark sums tokens and time across the server log.
+   For vLLM, it averages logged throughput intervals. **Benchmarks** and
+   **Favorites** each have an **Export** button for CSV or plain text.
+8. **Settings → Appearance** offers six palettes in Day and Night modes.
+   Choose Midnight navy, Paper, Matrix phosphor, Pastel lavender, Pastel
+   apricot, or Plain blue. Your browser remembers both choices.
 
 ## Advanced hardware controls
 
@@ -317,6 +326,16 @@ more memory headroom, or compression) instead of a 10-15 minute wait followed
 by a cryptic error.
 
 ## Troubleshooting
+
+### llama.cpp reports "no kernel image is available for execution on the device"
+
+The CUDA binary tried to run a kernel that it could not execute on the
+selected GPU. On the launcher computer, open **Settings → Build current
+engine source** and build llama.cpp with CUDA. The launcher asks
+`nvidia-smi` for each installed GPU's compute capability and passes those
+architectures to CMake. You can also select a compatible `llama-server` in
+Settings. Launch the model again to use the new binary. An earlier failed
+entry in **Servers** still shows the log from that attempt.
 
 ### SGLang crashes on startup with a TVM / ROCm error (NVIDIA Blackwell GPUs)
 
@@ -438,6 +457,8 @@ Servers page) and search for the key phrase on the engine's GitHub issues:
 
 MIT — see [LICENSE](LICENSE). Portions adapted from
 [vllm-cli](https://github.com/Chen-zexi/vllm-cli), © Chen-zexi, MIT license.
+The bundled Model chat is part of this project. **Settings → About** links
+to the frontend dependency and font license notices.
 
 ## Saved launch settings
 

@@ -19,15 +19,23 @@ try {
       const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       const check = (condition, message) => { if (!condition) throw new Error(message); };
       const clickTab = name => [...document.querySelectorAll('nav button')].find(x => x.textContent.trim().endsWith(name)).click();
-      await wait(300);
+      for (let i = 0; i < 150; i++) {
+        const memory = document.querySelector('.sb-status')?.textContent;
+        const timing = document.querySelector('.snapshot-note')?.textContent;
+        if (memory && !memory.includes('Checking') && timing && !timing.includes('Fetching') &&
+            document.querySelector('.metrics dd')?.textContent !== '—') break;
+        await wait(100);
+      }
       check(!document.querySelector('.topbar').innerText.includes('<span>'), 'Breadcrumb markup leaked');
       const original = window.fetch.bind(window);
       let release;
       const held = new Promise(resolve => { release = resolve; });
       let hardwareReads = 0;
+      let timingReads = 0;
       let hardwareStarted = 0;
       let serversStarted = 0;
       window.fetch = async (path, options) => {
+        if (path === '/api/timing/last') timingReads++;
         if (path === '/api/hardware') hardwareStarted++;
         if (path === '/api/servers') serversStarted++;
         if (path === '/api/hardware' || path === '/api/servers') await held;
@@ -44,16 +52,21 @@ try {
         refresh.click();
         await wait(30);
         check(refresh.disabled && refresh.textContent === 'Refreshing…', 'Refresh lacks busy state');
-        await wait(6500);
+        await wait(10500);
+        check(timingReads === 1, 'Dashboard timing polled while idle');
         check(hardwareStarted === 1, 'Hardware polls overlap a pending Refresh request');
         check(serversStarted === 1, 'Server polls overlap a pending Refresh request');
         check(refresh.disabled, 'Refresh completed before its requests finished');
       } finally {
         release();
       }
-      await wait(600);
+      for (let i = 0; i < 60 && refresh.disabled; i++) await wait(100);
       check(!refresh.disabled, 'Refresh stayed disabled');
-      check(document.querySelector('.sb-status').textContent.includes('4.0 / 16 GB'), 'VRAM usage is not total minus free');
+      check(document.querySelector('.sb-status').textContent.includes('4.0 / 16 GiB'), 'VRAM usage is not total minus free');
+      const gpuBar = document.querySelector('.device-list progress');
+      check(gpuBar.value === 4 && gpuBar.max === 16, 'Per-card usage and capacity must use GiB');
+      check(document.querySelector('.device-scale').title === '1 GiB per tick', '16 GiB scale lost its subdivisions');
+      check([...document.querySelectorAll('.device-scale-mark')].map(el=>el.textContent).join(',') === '4,8,12', 'GPU axis labels misplaced');
       const statusFetch = window.fetch;
       let saved = {hf_token: '********', hf_token_set: true, gguf_folders: [], llamacpp_path: null};
       let submitted;
@@ -66,7 +79,7 @@ try {
           }
           return Response.json(saved);
         }
-        if (path === '/api/models') { modelReads++; return Response.json({models: []}); }
+        if (path === '/api/models?include_fit=false') { modelReads++; return Response.json({models: []}); }
         if (path === '/api/downloads') return Response.json({downloads: [{id: 'done-once', status: 'done'}]});
         return statusFetch(path, options);
       };
@@ -93,6 +106,10 @@ try {
       await wait(4300);
       check(modelReads === afterCompletion, 'Completed download repeatedly rescans models');
       check(hardwareReads >= 2, 'Hardware did not poll again');
+      check(timingReads === 1, 'Other views requested dashboard timing');
+      clickTab('Dashboard');
+      await wait(100);
+      check(timingReads === 2, 'Returning to Dashboard did not request the last call');
       return 'Refresh, serialized polling, VRAM, token handling, and download transition passed';
     })()
   `).result

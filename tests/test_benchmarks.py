@@ -60,17 +60,19 @@ def test_stream_reads_samples_before_large_ui_tail():
     assert summarize(lines, 'llamacpp')['prefill_tps'] == 200
 
 
-def test_benchmark_api_persists_full_log_snapshot(tmp_path):
+@pytest.mark.parametrize('engine', ['llamacpp', 'ikllama'])
+def test_benchmark_api_persists_full_log_snapshot(tmp_path, engine):
     from fastapi.testclient import TestClient
     from local_llm_launcher import api
     from local_llm_launcher.app import create_app
     from local_llm_launcher.config import Settings
     from local_llm_launcher.engines.base import LocalServer
 
-    srv = LocalServer('bench', 'llamacpp', 'org/model', 8080, [], {}, tmp_path,
+    srv = LocalServer('bench', engine, 'org/model', 8080, [], {}, tmp_path,
                       config={'ctx_size': 8192})
-    srv.log_path.write_text('prompt eval time = 100 ms / 20 tokens\n' + 'padding\n' * 50000 +
-                            'eval time = 1000 ms / 25 tokens\n')
+    srv.log_path.write_text('slot print_timing: id  0 | task 4 |\n'
+                            'prompt eval time =   100.00 ms /    20 tokens\n' + 'padding\n' * 50000 +
+                            '       eval time =  1000.00 ms /    25 tokens\n')
     api.servers.servers[srv.server_id] = srv
     client = TestClient(create_app(), base_url='http://127.0.0.1')
     response = client.post('/api/servers/bench/benchmark')
@@ -78,6 +80,8 @@ def test_benchmark_api_persists_full_log_snapshot(tmp_path):
     record = response.json()
     assert record['metrics']['prefill_tps'] == 200
     assert record['metrics']['generation_tps'] == 25
+    assert record['metrics']['basis'] == 'tokens / measured time'
+    assert record['engine_mode'] == engine
     assert record['config'] == {'ctx_size': 8192}
     assert record['repo_id'] == 'org/model'
     assert record['created_at']
@@ -102,6 +106,12 @@ def test_benchmark_api_missing_and_unmeasured_logs(tmp_path):
     assert response.status_code == 400
     assert 'No supported timing' in response.json()['detail']
     assert api.settings.data['benchmarks'] == []
+
+    unsupported = LocalServer('tabby', 'exllamav3', 'org/model', 8081, [], {}, tmp_path)
+    api.servers.servers['tabby'] = unsupported
+    response = client.post('/api/servers/tabby/benchmark')
+    assert response.status_code == 400
+    assert 'supports llama.cpp, ik_llama.cpp, and vLLM' in response.json()['detail']
 
 
 def test_simultaneous_servers_keep_benchmark_logs_separate(tmp_path, monkeypatch):

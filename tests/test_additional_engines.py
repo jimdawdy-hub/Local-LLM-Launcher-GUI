@@ -40,6 +40,7 @@ esac
 
 
 def test_discovers_ik_as_separate_build(tmp_path, monkeypatch, ik_server):
+    monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     projects = tmp_path / "Projects"
     projects.mkdir()

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { LaunchSettings } from '../components.jsx'
+import RecordExport from '../RecordExport.jsx'
 
 export default function Favorites({ onLaunched, onEdit, notify }) {
   const [favorites, setFavorites] = useState(null)
@@ -50,6 +51,7 @@ export default function Favorites({ onLaunched, onEdit, notify }) {
   if (favorites === null) return <p className="muted">Loading favorites…</p>
   return (
     <div className="stack">
+      <RecordExport kind="favorites" records={favorites} />
       {archived && <p className="archive-notice" role="status">{archived}</p>}
       {!favorites.length && <div className="empty">No favorites yet. Open Servers and choose Save Launch Settings to Favorites.</div>}
       {favorites.map(f => (

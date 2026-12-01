@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { api } from '../api.js'
-import { LaunchSettings, StatusBadge } from '../components.jsx'
+import ModelChat from '../ModelChat.jsx'
+import { api, ENGINE_LABELS } from '../api.js'
+import { LaunchSettings, ServerState } from '../components.jsx'
 
 function uptime(startedAt) {
   if (!startedAt) return ''
@@ -44,60 +45,63 @@ function LogViewer({ serverId }) {
   )
 }
 
-function ChatTest({ server, notify }) {
-  const [input, setInput] = useState('')
-  const [history, setHistory] = useState([])
-  const [busy, setBusy] = useState(false)
-
-  const send = async (e) => {
-    e.preventDefault()
-    const text = input.trim()
-    if (!text || busy) return
-    const messages = [...history, { role: 'user', content: text }]
-    setHistory(messages)
-    setInput('')
-    setBusy(true)
+function StopModel({ server, refresh, notify }) {
+  const [stopping, setStopping] = useState(false)
+  const stop = async () => {
+    if (!window.confirm(`Stop ${server.model} on port ${server.port ?? 'unknown'}? Any active request will end.`)) return
+    setStopping(true)
     try {
-      const r = await api.chat(server.id, messages)
-      setHistory([...messages, { role: 'assistant', content: r.content }])
-    } catch (err) {
-      notify(err.message, true)
-      setHistory(messages.slice(0, -1))
-      setInput(text)
+      if (server.managed === false) await api.stopModel(server.id)
+      else await api.stopServer(server.id)
+      notify('Model stopped.')
+      await refresh()
+    } catch (error) {
+      notify(error.message, true)
     } finally {
-      setBusy(false)
+      setStopping(false)
     }
   }
+  return <button className="btn btn-danger sm" onClick={stop} disabled={stopping}>
+    {stopping ? 'Stopping…' : 'Stop Model'}
+  </button>
+}
 
-  return (
-    <div className="stack">
-      {history.length > 0 && (
-        <div className="panel inset stack" style={{ maxHeight: 260, overflowY: 'auto' }}>
-          {history.map((m, i) => (
-            <p key={i} className="small">
-              <strong className={m.role === 'user' ? '' : 'muted'}>
-                {m.role === 'user' ? 'You' : 'Model'}:
-              </strong>{' '}
-              {m.content}
-            </p>
-          ))}
-          {busy && <p className="small muted">Model is thinking…</p>}
-        </div>
-      )}
-      <form className="row" onSubmit={send}>
-        <input style={{ flex: 1 }} value={input} disabled={busy}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Say something to test the model…" aria-label="Chat message" />
-        <button className="btn btn-primary sm" disabled={busy || !input.trim()}>Send</button>
-      </form>
+function Endpoint({ endpoint, notify }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(endpoint)
+      notify('Endpoint address copied.')
+    } catch {
+      notify('Could not copy. Select the endpoint address to copy it.', true)
+    }
+  }
+  return <div className="endpoint-line">
+    <span className="small muted">API endpoint</span>
+    <code>{endpoint}</code>
+    <button className="btn btn-secondary sm" onClick={copy}>Copy</button>
+  </div>
+}
+
+function DetectedServer({ server, notify, refresh }) {
+  return <article className="section server-card">
+    <div className="section-head server-card-header">
+      <div className="server-title">
+        <h3>{server.model}</h3>
+        <p className="small muted">{ENGINE_LABELS[server.engine] ?? server.engine} · PID {server.pid} · up {uptime(server.started_at)}</p>
+      </div>
+      <div className="section-actions"><ServerState server={server} />
+        <StopModel server={server} refresh={refresh} notify={notify} /></div>
     </div>
-  )
+    <div className="server-card-body">
+      {server.endpoint ? <Endpoint endpoint={server.endpoint} notify={notify} />
+        : <p className="small muted">No listening API port verified.</p>}
+      {server.endpoint && <ModelChat servers={[server]} />}
+    </div>
+  </article>
 }
 
 function ServerCard({ server, refresh, notify, selected }) {
   const [openLogs, setOpenLogs] = useState(selected || !server.running)
-  const [openChat, setOpenChat] = useState(false)
-  const [stopping, setStopping] = useState(false)
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState('')
   const [saving, setSaving] = useState(false)
@@ -136,24 +140,6 @@ function ServerCard({ server, refresh, notify, selected }) {
     }
   }
 
-  const level = server.running ? (server.healthy ? 'green' : 'amber') : 'red'
-  const stateText = server.running
-    ? (server.healthy ? 'Running' : 'Starting up…')
-    : `Stopped${server.exit_code != null ? ` (exit ${server.exit_code})` : ''}`
-
-  const stop = async () => {
-    setStopping(true)
-    try {
-      await api.stopServer(server.id)
-      notify('Server stopped.')
-      refresh()
-    } catch (err) {
-      notify(err.message, true)
-    } finally {
-      setStopping(false)
-    }
-  }
-
   const remove = async () => {
     try {
       await api.removeServer(server.id)
@@ -163,22 +149,17 @@ function ServerCard({ server, refresh, notify, selected }) {
     }
   }
 
-  const copyEndpoint = () => {
-    navigator.clipboard?.writeText(`${server.endpoint}`)
-    notify('Endpoint address copied.')
-  }
-
   return (
     <div className="section server-card" ref={cardRef}>
       <div className="section-head">
         <div className="server-heading">
-          <StatusBadge level={level}>{stateText}</StatusBadge>
+          <ServerState server={server} />
           <div>
             <div className="section-title" style={{ border: 'none', padding: 0, margin: 0, textTransform: 'none', letterSpacing: 0, fontSize: 14 }}>
               {server.model}
             </div>
             <div className="small muted" style={{ display: 'flex', gap: 8, marginTop: 2 }}>
-              <span className="mono">{server.engine}</span>
+              <span>{ENGINE_LABELS[server.engine] ?? server.engine}</span>
               <span className="mono">port {server.port}</span>
               {server.running && <span>up {uptime(server.started_at)}</span>}
             </div>
@@ -186,9 +167,7 @@ function ServerCard({ server, refresh, notify, selected }) {
         </div>
         <div className="section-actions">
           {server.running ? (
-            <button className="btn btn-danger sm" onClick={stop} disabled={stopping}>
-              {stopping ? 'Stopping…' : 'Stop'}
-            </button>
+            <StopModel server={server} notify={notify} refresh={refresh} />
           ) : (
             <button className="btn btn-ghost sm" onClick={remove}>Remove</button>
           )}
@@ -204,23 +183,12 @@ function ServerCard({ server, refresh, notify, selected }) {
           </div>
         )}
 
-        {server.running && server.healthy && (
-          <div className="row small" style={{ flexWrap: 'wrap' }}>
-            <span className="muted">Connect apps to:</span>
-            <code className="mono">{server.endpoint}</code>
-            <button className="btn btn-ghost sm" onClick={copyEndpoint}>Copy</button>
-          </div>
-        )}
+        {server.running && server.healthy && <Endpoint endpoint={server.endpoint} notify={notify} />}
 
         <div className="row server-controls">
           <button className="btn btn-ghost sm" onClick={() => setOpenLogs(!openLogs)}>
             {openLogs ? 'Hide log' : 'Show log'}
           </button>
-          {server.running && server.healthy && (
-            <button className="btn btn-ghost sm" onClick={() => setOpenChat(!openChat)}>
-              {openChat ? 'Hide test chat' : 'Test chat'}
-            </button>
-          )}
           <button className="btn btn-ghost sm" onClick={() => setNaming(!naming)}
             disabled={server.config == null || !!server.config_save_error} aria-expanded={naming}>
             Save Launch Settings to Favorites
@@ -246,24 +214,38 @@ function ServerCard({ server, refresh, notify, selected }) {
             <p className="small faint mono">Full log file: {server.log_path}</p>
           </>
         )}
-        {openChat && server.running && <ChatTest server={server} notify={notify} />}
+        {server.running && server.healthy && <ModelChat servers={[server]} />}
       </div>
     </div>
   )
 }
 
-export default function Servers({ servers, refresh, notify, selectedServer }) {
+export default function Servers({ servers, serverStatus, refresh, notify, selectedServer, goLaunch }) {
+  const detected = servers.filter(server => server.managed === false)
+  const managed = servers.filter(server => server.managed !== false)
   return (
     <>
-      {servers.length === 0 && (
-        <div className="empty">
-          Nothing here yet. Launch a model and it will appear with its log,
-          status light, and a test chat.
+      {serverStatus === 'loading' && <p role="status" className="view-message">Checking local processes…</p>}
+      {serverStatus === 'error' && <p role="status" className="view-message inline-error">Server status unavailable. Try Refresh.</p>}
+      {servers.length === 0 && serverStatus === 'ready' && (
+        <div className="section view-message row between">
+          <p>No model servers are running.</p>
+          <button className="btn btn-secondary sm" onClick={() => goLaunch(null)}>Launch a model</button>
         </div>
       )}
-      {servers.map((s) => (
-        <ServerCard key={s.id} server={s} refresh={refresh} notify={notify} selected={s.id === selectedServer} />
-      ))}
+      {detected.length > 0 && <section aria-labelledby="detected-servers">
+        <div className="view-heading">
+          <h2 id="detected-servers">External processes</h2>
+          <p className="small muted">Detected from local engine processes.</p>
+        </div>
+        {detected.map(server => <DetectedServer key={server.id} server={server} notify={notify} refresh={refresh} />)}
+      </section>}
+      {managed.length > 0 && <section aria-labelledby="managed-servers">
+        <div className="view-heading"><h2 id="managed-servers">Launcher managed</h2></div>
+        {managed.map(s => (
+          <ServerCard key={s.id} server={s} refresh={refresh} notify={notify} selected={s.id === selectedServer} />
+        ))}
+      </section>}
     </>
   )
 }

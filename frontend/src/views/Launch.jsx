@@ -1,16 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api } from '../api.js'
+import { api, ENGINE_LABELS } from '../api.js'
 import { StatusBadge, FitVerdict, RingGauge } from '../components.jsx'
 
-const ENGINE_LABELS = {
-  'vllm-native': 'vLLM',
-  'vllm-docker': 'vLLM (Docker)',
-  llamacpp: 'llama.cpp',
-  ikllama: 'ik_llama.cpp',
-  exllamav3: 'ExLlamaV3 (TabbyAPI)',
-  sglang: 'SGLang',
-  tgi: 'Hugging Face TGI (Docker)',
-}
 const CATEGORY_TITLES = {
   essential: 'Essential',
   performance: 'Performance & memory',

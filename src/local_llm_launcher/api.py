@@ -11,15 +11,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import httpx
+import psutil
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import __version__, advisor, benchmarks, catalog, cli_options, discovery, engine_versions, failures, hardware
+from . import __version__, advisor, benchmarks, catalog, cli_options, discovery, engine_versions, failures, hardware, runtime
 from .config import Settings
 from .downloads import DownloadManager, repo_files, search_hub
 from .engines import mtp, vllm_backends
 from .openwebui import OpenWebUIManager
 from .registry import ServerManager
+from .timing import CallTiming
 from .updates import UpdateManager
 
 router = APIRouter(prefix="/api")
@@ -156,12 +158,16 @@ def api_put_settings(body: SettingsUpdate):
 # ----------------------------------------------------------------------- models
 
 @router.get("/models")
-def api_models():
+def api_models(include_fit: bool = True):
     hw = get_hardware()
     out = []
     rank = {"green": 0, "yellow": 1, "red": 2}
     for m in installed_models():
         engine = recommended_engine(m, hw)
+        m["recommended_engine"] = engine
+        if not include_fit:
+            out.append(m)
+            continue
         adv_engine = "vllm" if engine.startswith("vllm") else engine
         # Rate the engine Launch selects by default, using its best preset so a
         # conservative preset does not hide a configuration that fits.
@@ -174,7 +180,6 @@ def api_models():
                 break
         out.append({
             **m,
-            "recommended_engine": engine,
             "fit": best["overall"]["level"],
             "fit_headline": best["overall"]["headline"],
         })
@@ -404,7 +409,10 @@ def api_launch_favorite(favorite_id: str):
 
 @router.get("/servers")
 def api_servers():
-    return {"servers": [_enrich(s) for s in servers.list()]}
+    managed = servers.list()
+    managed_pids = {s["pid"] for s in managed if s["pid"] and s["running"]}
+    detected = runtime.scan(settings.data, managed_pids)
+    return {"servers": [*(_enrich(s) for s in managed), *detected]}
 
 
 @router.get("/benchmarks")
@@ -417,6 +425,8 @@ def api_benchmark(server_id: str):
     srv = servers.get(server_id)
     if srv is None:
         raise HTTPException(404, "No such server.")
+    if srv.engine not in benchmarks.SUPPORTED_ENGINES:
+        raise HTTPException(400, "Log benchmarking supports llama.cpp, ik_llama.cpp, and vLLM.")
     try:
         with srv.log_path.open(encoding="utf-8", errors="replace") as log:
             metrics = benchmarks.summarize(log, srv.engine)
@@ -447,6 +457,7 @@ def _remember_launch(status: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _enrich(status: Dict[str, Any]) -> Dict[str, Any]:
+    status["managed"] = True
     srv = servers.get(status["id"])
     if srv is None:
         return status
@@ -489,6 +500,65 @@ def api_server_stop(server_id: str):
     return {"ok": True}
 
 
+def _require_model_control(request: Request) -> None:
+    require_direct_local(request, action="stop local model engines")
+    if (request.url.hostname not in ("127.0.0.1", "localhost")
+            or request.headers.get("origin") != str(request.base_url).rstrip("/")
+            or request.headers.get("x-launcher-intent") != "model-control"):
+        raise HTTPException(403, "Open the launcher on this computer to stop a model.")
+
+
+def _external_target(server_id: str):
+    try:
+        return runtime.resolve_external(server_id, settings.data)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+
+
+def _stop_model(server_id: str):
+    if not server_id.startswith("external-"):
+        return api_server_stop(server_id)
+    process, _, _ = _external_target(server_id)
+    try:
+        runtime.stop_external(process)
+    except (RuntimeError, OSError, psutil.Error) as exc:
+        raise HTTPException(409, f"Could not stop model: {exc}") from exc
+    return {"ok": True}
+
+
+@router.post("/servers/{server_id}/stop-model")
+def api_stop_model(server_id: str, request: Request):
+    _require_model_control(request)
+    return _stop_model(server_id)
+
+
+class ClearGpuRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=64)
+
+
+def _used_gpu_mib():
+    gpus = hardware._detect_nvidia()
+    return sum(gpu.vram_total_mb - gpu.vram_free_mb for gpu in gpus) if gpus else None
+
+
+@router.post("/gpu/clear")
+def api_clear_gpu(body: ClearGpuRequest, request: Request):
+    _require_model_control(request)
+    before = _used_gpu_mib()
+    stopped, failed = [], []
+    for server_id in dict.fromkeys(body.ids):
+        try:
+            _stop_model(server_id)
+            stopped.append(server_id)
+        except HTTPException as exc:
+            failed.append({"id": server_id, "detail": exc.detail})
+    with _hw_lock:
+        _hw_cache["data"] = None
+    return {"stopped": stopped, "failed": failed, "before_mib": before, "after_mib": _used_gpu_mib()}
+
+
 @router.delete("/servers/{server_id}")
 def api_server_remove(server_id: str):
     srv = servers.get(server_id)
@@ -507,30 +577,46 @@ class ChatRequest(BaseModel):
     messages: List[Dict[str, str]]
     max_tokens: int = 1024
     temperature: float = 0.7
+    stream: bool = False
 
 
 @router.post("/servers/{server_id}/chat")
 def api_chat(server_id: str, body: ChatRequest):
     srv = servers.get(server_id)
-    if not srv:
-        raise HTTPException(404, "No such server.")
-    if not srv.is_running():
-        raise HTTPException(400, "That server is not running.")
     payload = {"messages": body.messages, "max_tokens": body.max_tokens,
-               "temperature": body.temperature, "stream": False}
-    if srv.engine != "exllamav3":
-        payload["model"] = srv.model_label
+               "temperature": body.temperature, "stream": body.stream}
+    if srv:
+        if not srv.is_running():
+            raise HTTPException(400, "That server is not running.")
+        engine = srv.engine
+        endpoint = f"http://127.0.0.1:{srv.port}/v1"
+        headers = srv.auth_headers()
+        if engine != "exllamav3" and not (body.stream and engine in ("llamacpp", "ikllama")):
+            payload["model"] = srv.model_label
+    else:
+        _, engine, base = _external_target(server_id)
+        if base is None:
+            raise HTTPException(409, "The engine has no verified listening endpoint.")
+        endpoint = f"{base}/v1"
+        headers = {}
+    if body.stream:
+        from .chat import stream_reply
+        return stream_reply(endpoint, headers, payload, engine, server_id)
     try:
-        r = httpx.post(
-            f"http://127.0.0.1:{srv.port}/v1/chat/completions",
-            json=payload,
-            headers=srv.auth_headers(),
-            timeout=600.0,
-        )
+        if not srv and engine != "exllamav3":
+            models = httpx.get(f"{endpoint}/models", timeout=5, trust_env=False)
+            models.raise_for_status()
+            payload["model"] = models.json()["data"][0]["id"]
+        r = httpx.post(f"{endpoint}/chat/completions", json=payload, headers=headers,
+                       timeout=600.0, trust_env=False)
         r.raise_for_status()
-        msg = r.json()["choices"][0]["message"]
-        return {"content": msg.get("content") or "",
-                "reasoning": msg.get("reasoning_content") or ""}
+        result = r.json()
+        msg = result["choices"][0]["message"]
+        reply = {"content": msg.get("content") or "", "reasoning": msg.get("reasoning_content") or ""}
+        timing = CallTiming(result.get("model") or payload.get("model") or engine, server_id)
+        timing.observe(result)
+        timing.finish()
+        return reply
     except httpx.HTTPError as e:
         raise HTTPException(502, f"The model server didn't answer: {e}")
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
@@ -567,25 +653,25 @@ def api_openwebui_stop():
 
 
 # Source builds are local administrative actions, never LAN/proxy operations.
-def _require_local_update(request: Request):
+def require_direct_local(request: Request, *, action: str):
     try:
         local = request.client and ipaddress.ip_address(request.client.host).is_loopback
     except ValueError:
         local = False
     if not local or any(name in request.headers for name in
                         ("forwarded", "x-forwarded-for", "x-real-ip")):
-        raise HTTPException(403, "Engine updates require a direct connection from this computer.")
+        raise HTTPException(403, f"A direct connection from this computer is required to {action}.")
 
 
 @router.get("/updates")
 def api_update_status(request: Request):
-    _require_local_update(request)
+    require_direct_local(request, action="check engine updates")
     return updates.status()
 
 
 @router.post("/updates/check/{engine}")
 def api_update_check(engine: str, request: Request):
-    _require_local_update(request)
+    require_direct_local(request, action="check engine updates")
     try:
         return updates.check(engine)
     except ValueError as exc:
@@ -598,7 +684,7 @@ class UpdateRequest(BaseModel):
 
 @router.post("/updates")
 def api_start_update(body: UpdateRequest, request: Request):
-    _require_local_update(request)
+    require_direct_local(request, action="update engines")
     try:
         return updates.start(body.check_id)
     except ValueError as exc:
