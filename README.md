@@ -333,6 +333,10 @@ second" scenario shows up as a yellow warning with a fix (shorter context,
 more memory headroom, or compression) instead of a 10-15 minute wait followed
 by a cryptic error.
 
+For a separate browser estimate of weights + KV cache at a chosen quant and context (no install):
+
+[![VRAM](https://quantized.uk/api/badge.svg?model=qwen3-8b)](https://quantized.uk/quant-hub/qwen3-8b/)
+
 ## Troubleshooting
 
 ### llama.cpp reports "no kernel image is available for execution on the device"
