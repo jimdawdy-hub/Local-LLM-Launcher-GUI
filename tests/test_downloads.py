@@ -97,3 +97,48 @@ def test_snapshot_skips_bin_copies_only_when_safetensors_exist(tmp_path, monkeyp
         assert time.monotonic() < deadline
         time.sleep(0.01)
     assert ("pytorch_model.bin" in calls[0]["ignore_patterns"]) is skips_bin
+
+
+@pytest.mark.parametrize("shared_table", [False, True], ids=["numbered", "shared-ngram"])
+def test_selected_split_gguf_downloads_both_shards(tmp_path, monkeypatch, shared_table):
+    repo_id = ("ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF" if shared_table else "org/model")
+    prefix = "Qwen4-35B-A3B-GSQ-RCO-IQ3_S" if shared_table else "quant/model-Q4"
+    first = f"{prefix}-00001-of-00002.gguf"
+    second = f"{prefix}-00002-of-00002.gguf"
+    source = "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf" if shared_table else second
+    files = {first: 10, source: 20, "other-quant.gguf": 40}
+    monkeypatch.setattr(downloads, "repo_files", lambda *a, **k: {
+        "revision": "test-commit",
+        "files": [{"filename": name, "size_bytes": size, "cache_key": name}
+                  for name, size in files.items()],
+    })
+    calls = []
+
+    def download(*, filename, **kwargs):
+        calls.append((filename, kwargs.get("revision")))
+        path = tmp_path / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * files[filename])
+        return str(path)
+
+    monkeypatch.setattr(downloads, "hf_hub_download", download)
+    job = downloads.DownloadManager().start(repo_id, first)
+    deadline = time.monotonic() + 5
+    while job.status == "running":
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+    assert job.status == "done", job.error
+    assert (tmp_path / first).stat().st_size == 10
+    assert (tmp_path / second).stat().st_size == 20
+    assert job.total_bytes == 30
+    assert calls == [(first, "test-commit"), (source, "test-commit")]
+
+
+def test_incomplete_split_gguf_fails_before_download(monkeypatch):
+    first = "model-00001-of-00002.gguf"
+    monkeypatch.setattr(downloads, "repo_files", lambda *a, **k: {
+        "files": [{"filename": first, "size_bytes": 10}],
+    })
+    with pytest.raises(RuntimeError, match="model-00002-of-00002.gguf"):
+        downloads.DownloadManager().start("org/model", first)
