@@ -1,4 +1,7 @@
+from pathlib import Path
+import subprocess
 import sys
+import venv
 
 from fastapi.testclient import TestClient
 import pytest
@@ -158,6 +161,46 @@ printf '%s\\n' '  --host HOST' '  --port PORT' '  --model MODEL' '  --max-model-
     docker = client.get("/api/catalog/vllm?mode=vllm-docker").json()
     docker_flags = {item["key"]: item for item in docker["flags"]}
     assert "nvfp4" not in docker_flags["kv_cache_dtype"]["choices"]
+
+
+def test_vllm_catalog_includes_parser_choices_from_source_registry(tmp_path):
+    environment = tmp_path / "engine"
+    venv.EnvBuilder(with_pip=False).create(environment)
+    python = environment / "bin/python"
+    site = Path(subprocess.check_output(
+        [str(python), "-I", "-c", 'import sysconfig; print(sysconfig.get_path("purelib"))'],
+        text=True).strip())
+    (site / "vllm").mkdir(parents=True)
+    (site / "vllm/__init__.py").write_text("")
+    (site / "vllm/reasoning").mkdir()
+    (site / "vllm/reasoning/__init__.py").write_text(
+        "_REASONING_PARSERS_TO_REGISTER = {\n"
+        '    "deepseek_r1": ("a", "A"),\n'
+        '    "qwen4": ("b", "B"),\n'
+        "}\n"
+    )
+    (site / "vllm/tool_parsers").mkdir()
+    (site / "vllm/tool_parsers/__init__.py").write_text(
+        "_TOOL_PARSERS_TO_REGISTER = {\n"
+        '    "qwen4": ("c", "C"),\n'
+        "}\n"
+    )
+    binary = environment / "bin/vllm"
+    binary.write_text(f"""#!{python}
+print("usage: vllm serve [options]")
+print("  --host HOST")
+print("  --port PORT")
+print("  --model MODEL")
+print("  --reasoning-parser REASONING_PARSER")
+print("  --tool-call-parser {{qwen4,hermes}}")
+""")
+    binary.chmod(0o755)
+    client = TestClient(create_app(), base_url="http://127.0.0.1")
+    assert client.patch("/api/settings", json={"vllm_path": str(binary)}).status_code == 200
+    catalog = client.get("/api/catalog/vllm").json()
+    flags = {item["key"]: item for item in catalog["flags"]}
+    assert flags["reasoning_parser"]["choices"] == [None, "deepseek_r1", "qwen4"]
+    assert flags["tool_call_parser"]["choices"] == [None, "qwen4", "hermes"]
 
 
 def test_tabbyapi_launch_binds_loopback_and_uses_local_model(tmp_path):
