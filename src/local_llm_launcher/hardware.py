@@ -118,6 +118,13 @@ def _model_ceiling_text(total_vram_mb: int) -> str:
     return "Best suited to small models (up to ~3B)."
 
 
+def _memory_mb(value: str) -> int:
+    try:
+        return int(float(value))
+    except ValueError:
+        return 0
+
+
 def parse_nvidia_smi(output: str) -> List[GpuInfo]:
     """Parse `nvidia-smi --query-gpu=... --format=csv,noheader,nounits` output."""
     gpus: List[GpuInfo] = []
@@ -126,18 +133,80 @@ def parse_nvidia_smi(output: str) -> List[GpuInfo]:
         if len(parts) != 5:
             continue
         try:
-            gpus.append(
-                GpuInfo(
-                    name=parts[0],
-                    vram_total_mb=int(float(parts[1])),
-                    vram_free_mb=int(float(parts[2])),
-                    compute_capability=parts[3],
-                    index=int(parts[4]),
-                )
-            )
+            index = int(parts[4])
         except ValueError:
             continue
+        gpus.append(
+            GpuInfo(
+                name=parts[0],
+                vram_total_mb=_memory_mb(parts[1]),
+                vram_free_mb=_memory_mb(parts[2]),
+                compute_capability=parts[3],
+                index=index,
+            )
+        )
     return gpus
+
+
+def _cuda_driver_memory(index: int) -> Optional[tuple[int, int]]:
+    """Return (total_mb, free_mb) from the CUDA driver API, or None.
+
+    Some unified-memory GPUs (for example NVIDIA GB10 / RTX Spark) report
+    `N/A` for memory.total and memory.free in nvidia-smi, while the CUDA
+    driver API still reports the capacity and current free memory.
+    """
+    try:
+        import ctypes
+        lib = ctypes.CDLL("libcuda.so.1")
+    except (ImportError, OSError):
+        return None
+    try:
+        lib.cuInit.argtypes = [ctypes.c_uint]
+        lib.cuInit.restype = ctypes.c_int
+        if lib.cuInit(0) != 0:
+            return None
+
+        dev = ctypes.c_int()
+        lib.cuDeviceGet.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_int]
+        lib.cuDeviceGet.restype = ctypes.c_int
+        if lib.cuDeviceGet(ctypes.byref(dev), index) != 0:
+            return None
+
+        total_fn = getattr(lib, "cuDeviceTotalMem_v2", None) or lib.cuDeviceTotalMem
+        total_fn.argtypes = [ctypes.POINTER(ctypes.c_size_t), ctypes.c_int]
+        total_fn.restype = ctypes.c_int
+        total_bytes = ctypes.c_size_t()
+        if total_fn(ctypes.byref(total_bytes), dev) != 0 or total_bytes.value == 0:
+            return None
+
+        ctx = ctypes.c_void_p()
+        lib.cuDevicePrimaryCtxRetain.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_int]
+        lib.cuDevicePrimaryCtxRetain.restype = ctypes.c_int
+        if lib.cuDevicePrimaryCtxRetain(ctypes.byref(ctx), dev) != 0:
+            return None
+        try:
+            lib.cuCtxSetCurrent.argtypes = [ctypes.c_void_p]
+            lib.cuCtxSetCurrent.restype = ctypes.c_int
+            if lib.cuCtxSetCurrent(ctx) != 0:
+                return None
+            free_bytes = ctypes.c_size_t()
+            info_total = ctypes.c_size_t()
+            mem_info = getattr(lib, "cuMemGetInfo_v2", None) or lib.cuMemGetInfo
+            mem_info.argtypes = [
+                ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)
+            ]
+            mem_info.restype = ctypes.c_int
+            if mem_info(ctypes.byref(free_bytes), ctypes.byref(info_total)) != 0:
+                return None
+            total = info_total.value or total_bytes.value
+            return int(total / 1024 / 1024), int(free_bytes.value / 1024 / 1024)
+        finally:
+            lib.cuCtxSetCurrent(ctypes.c_void_p(0))
+            lib.cuDevicePrimaryCtxRelease.argtypes = [ctypes.c_int]
+            lib.cuDevicePrimaryCtxRelease.restype = ctypes.c_int
+            lib.cuDevicePrimaryCtxRelease(dev)
+    except Exception:
+        return None
 
 
 def _detect_nvidia() -> List[GpuInfo]:
@@ -151,7 +220,17 @@ def _detect_nvidia() -> List[GpuInfo]:
         )
         if out.returncode != 0:
             return []
-        return parse_nvidia_smi(out.stdout)
+        gpus = parse_nvidia_smi(out.stdout)
+        for gpu in gpus:
+            if gpu.vram_total_mb <= 0 or gpu.vram_free_mb <= 0:
+                memory = _cuda_driver_memory(gpu.index)
+                if memory:
+                    total_mb, free_mb = memory
+                    if gpu.vram_total_mb <= 0:
+                        gpu.vram_total_mb = total_mb
+                    if gpu.vram_free_mb <= 0:
+                        gpu.vram_free_mb = free_mb
+        return [gpu for gpu in gpus if gpu.vram_total_mb > 0]
     except (OSError, subprocess.SubprocessError):
         return []
 
