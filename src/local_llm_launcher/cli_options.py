@@ -19,6 +19,34 @@ _EXPLICIT = {"--agent", "--ui-agent", "--ui-mcp-proxy", "--cors-proxy", "--conne
              "--connect-code", "--rpc", "--enable-unsafe-tools", "--allow-unauthenticated-tools",
              "--media-allow-private-urls", "--ui-mcp-proxy-allow-private-urls", "--ssl-key-file"}
 
+_FLAG_CHOICES = re.compile(
+    r"(?m)^ {0,12}(--[A-Za-z0-9][A-Za-z0-9_.-]*)"
+    r"(?:[ \t]+[^\n]*?)?\s*"
+    r"(?:\{([^{}]+)\}|\[([^\[\]]+)\])"
+)
+_CHOICE_VALUE = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def flag_choices(output: str) -> dict[str, list[str]]:
+    """Parse choice lists printed in a CLI help screen.
+
+    Handles argparse ``{a,b}`` braces (including lists wrapped across lines)
+    and bracket lists such as vLLM's ``['auto', 'bfloat16', ...]``.
+    """
+    choices: dict[str, list[str]] = {}
+    for match in _FLAG_CHOICES.finditer(output):
+        body = match.group(2) if match.group(2) is not None else match.group(3)
+        values = []
+        for raw in body.replace("\n", " ").split(","):
+            value = raw.strip().strip("'\"")
+            if not _CHOICE_VALUE.fullmatch(value):
+                values = []
+                break
+            values.append(value)
+        if values:
+            choices[match.group(1)] = values
+    return choices
+
 
 def parse_help(output: str) -> list[dict]:
     options = {}
@@ -58,11 +86,18 @@ def _probe(engine: str, binary: str, stamp: int) -> list[dict]:
                                 errors="replace", timeout=15)
     except (OSError, subprocess.SubprocessError):
         return []
-    options = parse_help(result.stdout + "\n" + result.stderr)
+    text = result.stdout + "\n" + result.stderr
+    options = parse_help(text)
     names = {opt["flag"] for opt in options}
     # ik_llama.cpp prints valid help with exit status 1. Recognize the option
     # registry through required server switches before trusting any output.
-    return options if {"--host", "--port"} <= names or {"--model", "--port"} <= names else []
+    if not ({"--host", "--port"} <= names or {"--model", "--port"} <= names):
+        return []
+    choices = flag_choices(text)
+    for option in options:
+        if option["flag"] in choices:
+            option["choices"] = choices[option["flag"]]
+    return options
 
 
 def installed_options(engine: str, binary: str | None) -> list[dict]:
@@ -99,6 +134,9 @@ def published_options(engine: str, binary: str | None, flags: list[dict]) -> dic
             if _EXPLICIT.intersection(option["aliases"]):
                 entry["manual"] = True
             options.append(entry)
+    live_choices = {option["flag"]: option["choices"] for option in live
+                    if isinstance(option.get("choices"), list) and option["choices"]}
     return {"upstream_flags": options,
             "upstream_source": {"kind": "installed" if live else "reference",
-                                "version": upstream["version"], "url": upstream["url"]}}
+                                "version": upstream["version"], "url": upstream["url"]},
+            "flag_choices": live_choices}

@@ -240,7 +240,16 @@ def api_catalog(engine: str, mode: Optional[str] = None):
     if engine == "ikllama":
         advertised = {option["flag"] for option in cli_options.installed_options(engine, binary)}
         flags = [flag for flag in flags if not advertised or not flag.get("flag") or flag["flag"] in advertised]
-    return {**base, "flags": flags, **cli_options.published_options(engine, binary, flags)}
+    published = cli_options.published_options(engine, binary, flags)
+    live_choices = published.pop("flag_choices", {})
+    if live_choices:
+        flags = [
+            {**flag, "choices": ([None] if None in (flag.get("choices") or []) else [])
+                                 + [value for value in live_choices[flag["flag"]] if value is not None]}
+            if flag.get("type") == "choice" and flag.get("flag") in live_choices else flag
+            for flag in flags
+        ]
+    return {**base, "flags": flags, **published}
 
 
 class AdviseRequest(BaseModel):

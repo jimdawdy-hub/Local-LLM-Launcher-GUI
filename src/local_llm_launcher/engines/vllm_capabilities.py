@@ -12,6 +12,8 @@ import subprocess
 import threading
 import time
 
+from ..cli_options import flag_choices
+
 # `vllm serve --help=all` imports torch and vLLM; 10-30s is normal on a cold cache.
 _HELP_TIMEOUT = 60
 _METADATA_TIMEOUT = 20
@@ -139,12 +141,7 @@ def _native(binary: str, interpreter: str | None) -> tuple[dict, tuple]:
             # Top-level wrapper help is not evidence of serve's full flag set.
             if {'--model', '--dtype', '--max-model-len'}.intersection(flags):
                 result['flags'] = flags
-                for flag in ('--linear-backend', '--moe-backend', '--attention-backend'):
-                    match = re.search(re.escape(flag) + r'\s+\{([^{}]+)\}', help_text)
-                    if match:
-                        choices = [choice.strip() for choice in match[1].split(',')]
-                        if all(re.fullmatch(r'[A-Za-z0-9_-]+', choice) for choice in choices):
-                            result['choices'][flag] = choices
+                result['choices'] = flag_choices(help_text)
     except (OSError, subprocess.SubprocessError, UnicodeError):
         pass
     if result['flags'] is None:
