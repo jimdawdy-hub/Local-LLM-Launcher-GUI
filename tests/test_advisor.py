@@ -381,6 +381,20 @@ def test_kv_gate_quiet_when_plenty_of_room():
     assert not any("conversation memory (KV cache) and" in d for d in a["overall"]["details"])
 
 
+@pytest.mark.parametrize("dtype, factor", [
+    ("fp8", 0.5), ("fp8_e4m3", 0.5), ("nvfp4_swa_fp8", 0.5),
+    ("nvfp4", 0.25), ("mxfp4_mla", 0.25), ("int4_per_token_head", 0.25),
+    ("bfloat16", 1.0), ("auto", 1.0),
+])
+def test_vllm_kv_cache_dtype_estimate(dtype, factor):
+    m = safetensors_model(size_gb=10.4, params=7.0, quant=None)
+    config = {"tensor_parallel_size": 1, "gpu_memory_utilization": 0.88,
+              "max_model_len": 8192, "max_num_seqs": 2}
+    default = advisor.advise("vllm", m, config, DUAL_GPU_16GB)
+    result = advisor.advise("vllm", m, {**config, "kv_cache_dtype": dtype}, DUAL_GPU_16GB)
+    assert result["budget"]["kv_cache_gb"] == pytest.approx(default["budget"]["kv_cache_gb"] * factor)
+
+
 def test_kv_gate_suggests_lower_context():
     m = safetensors_model(size_gb=23.2, params=31.0)
     a = advisor.advise("vllm", m,

@@ -153,6 +153,19 @@ def test_wrapped_argparse_choices(runtime):
     assert 'FAKE' not in caps.probe('vllm-native', str(binary))['choices']['--attention-backend']
 
 
+def test_bracket_choices_from_help(runtime):
+    binary, _ = runtime
+    help_text = (
+        'usage: vllm serve [options]\n'
+        '  --max-model-len MAX_MODEL_LEN\n'
+        "  --kv-cache-dtype ['auto', 'fp8', 'nvfp4']\n"
+    )
+    shebang = binary.read_text().splitlines()[0]
+    binary.write_text(shebang + '\nprint(' + repr(help_text) + ')\n')
+    result = caps.probe('vllm-native', str(binary))
+    assert result['choices']['--kv-cache-dtype'] == ['auto', 'fp8', 'nvfp4']
+
+
 @pytest.mark.parametrize('help_text', [
     'usage: wrapper --help --version',
     '--attention-backend {FLASH_ATTN,FLASHINFER}',

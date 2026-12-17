@@ -89,7 +89,7 @@
       "default": "auto",
       "choices": ["auto", "fp8"],
       "category": "performance",
-      "help": "Stores conversation memory (the KV cache, which holds the model's working notes on everything it has read so far) in 8-bit 'fp8' instead of 16-bit. That roughly halves its size, so a longer context or more simultaneous requests fit, usually with only a small loss in accuracy. A good first thing to try when a model barely fits."
+      "help": "Stores conversation memory (the KV cache, which holds the model's working notes on everything it has read so far) in a compressed format instead of 16-bit. 8-bit formats like 'fp8' roughly halve its size, and 4-bit formats like 'nvfp4' (Blackwell GPUs, newer vLLM) roughly quarter it, so a longer context or more simultaneous requests fit, usually with only a small loss in accuracy. The available choices come from the installed vLLM version."
     },
     {
       "key": "use_mtp",

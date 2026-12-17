@@ -288,6 +288,18 @@ def _merged_config(engine: str, config: Dict[str, Any]) -> Dict[str, Any]:
 
 # --------------------------------------------------------------------------- vLLM
 
+def _kv_cache_dtype_bytes(dtype: Any) -> float:
+    """Bytes per KV-cache element for a vLLM --kv-cache-dtype value."""
+    if not dtype:
+        return 2.0
+    name = str(dtype).lower()
+    if 'fp8' in name or 'int8' in name or '8bit' in name:
+        return 1.0
+    if any(token in name for token in ('nvfp4', 'mxfp4', 'int4', '4bit')):
+        return 0.5
+    return 2.0
+
+
 def _advise_vllm(model: Dict[str, Any], cfg: Dict[str, Any], hw: Dict[str, Any], rep: _Report) -> Dict[str, Any]:
     gpus = _selected_gpus(hw, cfg)
     weights_gb = model["size_bytes"] / GB
@@ -331,7 +343,8 @@ def _advise_vllm(model: Dict[str, Any], cfg: Dict[str, Any], hw: Dict[str, Any],
     # Capacity: vLLM claims `util` of each GPU it uses; weights + KV + scratch live in that pool.
     used_gpus = gpus[: max(tp, 1)] if gpus else []
     capacity_gb = sum(g["vram_total_mb"] for g in used_gpus) / 1024 * util
-    kv_dtype_bytes = 1.0 if cfg.get("kv_cache_dtype") == "fp8" else 2.0
+    kv_cache_dtype = cfg.get("kv_cache_dtype")
+    kv_dtype_bytes = _kv_cache_dtype_bytes(kv_cache_dtype)
     # vLLM's KV pool is shared across requests, not pre-reserved per request —
     # cap the multiplier at 2 so "needed" reflects a sane working minimum.
     kv_gb = estimate_kv_gb(model.get("config") or {}, model.get("param_count_b"),
@@ -422,10 +435,14 @@ def _advise_vllm(model: Dict[str, Any], cfg: Dict[str, Any], hw: Dict[str, Any],
                  "Each simultaneous request reserves conversation memory on the GPU. On consumer "
                  "cards, high values can starve the model of memory. 4-16 is plenty for personal use.")
 
-    if cfg.get("kv_cache_dtype") == "fp8":
+    if kv_cache_dtype and kv_dtype_bytes < 2.0:
+        amount = ("roughly halves" if kv_dtype_bytes == 1.0
+                  else "roughly quarters" if kv_dtype_bytes == 0.5
+                  else f"cuts to about {kv_dtype_bytes / 2.0:.0%} of")
         rep.flag("kv_cache_dtype", GREEN,
-                 "Good choice for tight fits — this roughly halves conversation memory with little "
-                 "quality loss.")
+                 f"Good choice for tight fits — '{kv_cache_dtype}' {amount} conversation memory "
+                 "compared with 16-bit. Quality and GPU support vary; check the server log if "
+                 "loading fails.")
 
     # Multimodal: skipping the vision/audio encoder frees GPU memory for text-only
     # use. (Real failure: gemma-4-31B's vision tower contributed to a weight-load
@@ -493,7 +510,7 @@ def _advise_vllm(model: Dict[str, Any], cfg: Dict[str, Any], hw: Dict[str, Any],
                 tips.append(f"lower the context window to about {fit_len:,}")
             if can_raise_util:
                 tips.append(f"raise the GPU memory usage limit toward {min(headroom_for_util - 0.02, 0.95):.2f}")
-            if cfg.get("kv_cache_dtype") != "fp8":
+            if kv_dtype_bytes >= 2.0:
                 tips.append("set conversation memory compression to fp8")
             tip_text = "; ".join(tips) if tips else "use a smaller model or free GPU memory"
             rep.escalate(
