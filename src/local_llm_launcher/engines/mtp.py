@@ -128,9 +128,14 @@ def vllm(mode, model, config, evidence):
             method = next((_LEGACY_VLLM_METHODS[i] for i in sorted(ids) if _LEGACY_VLLM_METHODS.get(i) in methods), None)
         if not methods:
             return _result('red', f'{version} cannot run MTP. {update}')
-        if method is None or (models is not None and not known):
+        if method is None or (method != 'mtp' and models is not None and not known):
             return _result('red', f'{version} does not support MTP for {_family(cfg)} models. Newer vLLM versions support more model families. {update}')
-        if models is None:
+        if models is None or not known:
+            # The family names in hf_config_override use vLLM's normalized
+            # model_type (e.g. qwen4_moe becomes qwen4_exp before the
+            # override runs), so a raw config name can miss even when vLLM
+            # supports the model. Generic "mtp" is accepted for supported
+            # models, and vLLM validates the family at startup.
             notes.append('Could not confirm this vLLM supports MTP for this model family; vLLM checks at startup.')
     count = layers or 1
     spec = json.dumps({'method': method, 'num_speculative_tokens': count}, separators=(',', ':'))
