@@ -101,10 +101,20 @@ function PickFileModal({ repo, onClose, onStart }) {
               <tbody>
                 {repo.gguf_files.map((f) => (
                   <tr key={f.filename}>
-                    <td className="mono small">{f.filename}</td>
-                    <td className="mono small muted">{f.size_gb} GB</td>
+                    <td className="mono small">
+                      {f.filename}
+                      {f.parts > 1 && (
+                        <div className="muted">
+                          {f.missing_parts?.length
+                            ? `${f.parts}-part set; ${f.missing_parts.length} part(s) missing on Hugging Face`
+                            : `${f.parts}-part set; all parts download together`}
+                        </div>
+                      )}
+                    </td>
+                    <td className="mono small muted">{f.size_gb} GB{f.parts > 1 ? ' total' : ''}</td>
                     <td style={{ textAlign: 'right' }}>
-                      <button className="btn btn-primary sm" onClick={() => onStart(repo.repo_id, f.filename)}>
+                      <button className="btn btn-primary sm" disabled={f.missing_parts?.length > 0}
+                        onClick={() => onStart(repo.repo_id, f.filename)}>
                         Download
                       </button>
                     </td>
