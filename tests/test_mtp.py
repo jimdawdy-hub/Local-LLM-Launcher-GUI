@@ -21,6 +21,10 @@ GLM = {**DEEPSEEK, "config": {"model_type": "glm4_moe", "architectures": ["Glm4M
 # Qwen3.5 keeps its MTP layer count in the text part of a multimodal config.
 QWEN35 = {**DEEPSEEK, "config": {"model_type": "qwen3_5_moe", "architectures": ["Qwen3_5MoeForConditionalGeneration"],
                                  "text_config": {"model_type": "qwen3_5_moe_text", "mtp_num_hidden_layers": 2}}}
+QWEN4_MOE = {**DEEPSEEK, "config": {"model_type": "qwen4_moe",
+                                    "architectures": ["Qwen4MoeForConditionalGeneration"],
+                                    "text_config": {"model_type": "qwen4_moe_text",
+                                                    "mtp_num_hidden_layers": 1}}}
 LLAMA = {**DEEPSEEK, "config": {"model_type": "llama", "architectures": ["LlamaForCausalLM"]}}
 
 FLAGS = ["--model", "--dtype", "--speculative-config"]
@@ -56,6 +60,19 @@ def test_method_follows_installed_runtime(model, evidence, method):
 
 def test_layer_count_read_from_multimodal_text_config():
     assert spec(mtp.vllm("vllm-native", QWEN35, ON, V030))["num_speculative_tokens"] == 2
+
+def test_generic_mtp_is_assumed_when_family_name_was_normalized():
+    """vLLM normalizes qwen4_moe to qwen4_exp before hf_config_override runs."""
+    result = mtp.vllm("vllm-native", QWEN4_MOE, ON, V030)
+    assert result["level"] == "yellow"
+    assert spec(result) == {"method": "mtp", "num_speculative_tokens": 1}
+    assert "vLLM checks at startup" in result["message"]
+
+
+def test_unknown_family_on_legacy_method_is_still_refused():
+    result = mtp.vllm("vllm-native", QWEN4_MOE, ON, V0102)
+    assert result["level"] == "red" and result["args"] == []
+    assert result["message"].startswith("vLLM 0.10.2 does not support MTP for qwen4_moe models")
 
 
 @pytest.mark.parametrize("model, evidence, expected", [
