@@ -24,6 +24,19 @@ GGUF = {
 }
 
 
+@pytest.mark.parametrize("builder", [vllm_native.build, vllm_docker.build])
+def test_vllm_automatic_tool_choice_is_opt_in_and_needs_a_format(builder):
+    config = {"enable_auto_tool_choice": True}
+    with pytest.raises(ValueError, match="Tool-calling format"):
+        builder(MODEL, config)
+    assert "--enable-auto-tool-choice" not in builder(MODEL, {"tool_call_parser": "qwen4"})["argv"]
+    argv = builder(MODEL, {**config, "tool_call_parser": "qwen4"})["argv"]
+    assert "--enable-auto-tool-choice" in argv
+    assert argv[argv.index("--tool-call-parser") + 1] == "qwen4"
+    custom = builder(MODEL, {**config, "extra_args": "--tool-call-parser=custom"})
+    assert "--tool-call-parser=custom" in custom["argv"]
+
+
 def test_vllm_native_basic_command():
     spec = vllm_native.build(MODEL, {"port": 8002, "tensor_parallel_size": 2})
     spec = vllm_native.build(MODEL, {

@@ -82,6 +82,20 @@ const ENGINE_ROWS = [
   ['tgi', 'tgi', 'tgi'],
 ]
 
+function versionLabel(versions, engine) {
+  const info = versions?.[engine]
+  if (!info) return ''
+  const latest = engine === 'ikllama' ? 'latest source' : 'latest release'
+  let label = info.installed || 'Version unknown'
+  if (info.latest) label += ' (' + latest + ' ' + info.latest + ')'
+  const tabby = versions.tabbyapi
+  if (engine === 'exllamav3' && tabby) {
+    label += ' · TabbyAPI ' + (tabby.installed || 'revision unknown')
+    if (tabby.latest) label += ' (latest source ' + tabby.latest + ')'
+  }
+  return label
+}
+
 function EngineRow({ name, version, path }) {
   return (
     <div className="engine-row">
@@ -322,7 +336,7 @@ export default function Dashboard({ hardware, servers, serverStatus, setTab, not
             if (!entry) return null
             const [version, , key] = entry
             const path = engines[key]
-            const installed = versions?.[version]?.installed
+            const installed = versionLabel(versions, version)
             if (!installed && typeof path !== 'string') return null
             return <div className="engine-installation" key={mode}>
               <span>{ENGINE_LABELS[mode]} installation{installed && ` · ${installed}`}</span>
@@ -330,9 +344,8 @@ export default function Dashboard({ hardware, servers, serverStatus, setTab, not
             </div>
           })}
           {alternatives.map(([version, mode, key]) => {
-            const info = versions?.[version]
             return <EngineRow key={mode} name={ENGINE_LABELS[mode]}
-              version={info?.installed && `${info.installed}${info.latest ? ` (latest ${info.latest})` : ''}`}
+              version={versionLabel(versions, version)}
               path={typeof engines[key] === 'string' ? engines[key] : null} />
           })}
           {!alternatives.length && <p className="view-message">{!hardware ? 'Checking installed engines…'

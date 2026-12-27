@@ -368,7 +368,11 @@ def _llama_output(binary: str, option: str) -> str:
     env['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
     try:
         out = subprocess.run([binary, option], capture_output=True, text=True, timeout=8, env=env)
-        return out.stdout + '\n' + out.stderr if out.returncode == 0 else ''
+        output = out.stdout + '\n' + out.stderr
+        # ik_llama.cpp prints the complete help registry with exit code 1.
+        if option == '--help' and out.returncode == 1 and '--model' in output and '--port' in output:
+            return output
+        return output if out.returncode == 0 else ''
     except (OSError, UnicodeError, subprocess.SubprocessError):
         return ''
 
@@ -378,7 +382,7 @@ def _llama_capabilities_cached(binary: str, mtime: int) -> Dict[str, Any]:
     result = {'load_mode': False, 'mtp': None, 'build': None, 'server_options': {}}
     if output := _llama_output(binary, '--help'):
         result['load_mode'] = bool(re.search(r'(?<![\w-])--load-mode(?=\s|=|$)', output))
-        for key in ('system_prompt', 'system_prompt_file', 'color'):
+        for key in ('system_prompt', 'system_prompt_file', 'color', 'no_chat_input_special'):
             flag = '--' + key.replace('_', '-')
             result['server_options'][key] = bool(re.search(r'(?<![\w-])' + re.escape(flag) + r'(?=\s|=|$)', output))
         result['mtp'] = bool(re.search(r'(?<![\w-])--spec-type\s+\S*(?<![\w-])draft-mtp(?![\w-])', output))

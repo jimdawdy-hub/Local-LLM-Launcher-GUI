@@ -45,12 +45,14 @@ try {
     }
     [...document.querySelectorAll('nav button')].find(b=>b.textContent.endsWith('Launch')).click();
     await wait(700);
-    document.querySelector('details').open = true;
+    const openAdvanced = () => [...document.querySelectorAll('.flag-group summary')]
+      .find(s => s.textContent.startsWith('Advanced settings')).click();
+    openAdvanced();
     const specs = await (await original('/api/catalog/vllm')).json();
     const label = key => specs.flags.find(f=>f.key===key).label;
     const set = (key,value) => {
       const el = document.querySelector('[aria-label="'+label(key)+'"]');
-      check(el,'Missing '+key);
+      check(el?.checkVisibility(),'Missing or hidden '+key);
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,value);
       el.dispatchEvent(new Event('change',{bubbles:true}));
     };
@@ -71,7 +73,7 @@ try {
     const engine = [...document.querySelectorAll('select')].find(el=>[...el.options].some(o=>o.value==='vllm-docker'));
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(engine,'vllm-docker');
     engine.dispatchEvent(new Event('change',{bubbles:true})); await wait(700);
-    document.querySelector('details').open = true;
+    openAdvanced();
     set('attention_backend','B12X'); await wait(650);
     check(submitted.engine_mode==='vllm-docker','Docker mode lost');
     check(document.body.innerText.includes('Docker image compatibility is unverified.'),'Container evidence warning hidden');

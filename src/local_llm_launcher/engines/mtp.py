@@ -31,15 +31,15 @@ _VLLM_UPDATE = {
 
 
 # llama.cpp: first build whose graph runs MTP for each GGUF architecture, read from
-# the source through build 11235 (_LLAMA_CHECKED_THROUGH). The --spec-type draft-mtp
+# the source through build 13368. The --spec-type draft-mtp
 # flag itself has been the same since MTP first shipped in build 9180.
 _LLAMA_MTP_SINCE = {
     'qwen35': 9180, 'qwen35moe': 9180, 'step35': 9480, 'gemma4': 9549, 'cohere2moe': 9626,
     'hy_v3': 9993, 'glm-dsa': 10174, 'mimo2': 10184, 'deepseek4': 10228, 'deepseek32': 10237,
     'qwen3next': 10238, 'deepseek2': 10251, 'nemotron_h_moe': 10344, 'bailingmoe3': 10470,
-    'glm4moe': 10603,
+    'glm4moe': 10603, 'qwen4exp': 11330, 'glm5-next': 11474, 'mellum': 11695, 'xing4_0': 12156,
 }
-_LLAMA_CHECKED_THROUGH = 11235
+_LLAMA_CHECKED_THROUGH = 13368
 # Gemma 4 ships its MTP head only as a separate GGUF file.
 _LLAMA_SIDECAR_ONLY = {'gemma4'}
 _LLAMA_UPDATE = 'Update llama.cpp (Settings → Build current engine source, or install a newer release).' + _RUN_WITHOUT
@@ -308,6 +308,13 @@ def llamacpp(model, config, capabilities, path=None):
         arch, embedded = _gguf_mtp_layers(path)
     except (OSError, ValueError, struct.error, UnicodeError, MemoryError, RecursionError, OverflowError):
         return _result('red', 'Could not read the selected GGUF file to check for MTP layers. Turn MTP off.')
+    build = capabilities.get('build')
+    if not isinstance(build, int) or build <= _LLAMA_CHECKED_THROUGH:
+        if arch == 'deepseek41':
+            return _result('red', 'Turn off MTP for DeepSeek V4.1. For faster replies, use a matching DSpark draft '
+                           'file in Speculative draft model path and add --spec-type draft-dspark to Extra raw flags.')
+        if arch == 'hy_v4_flash':
+            return _result('red', 'Turn off MTP. llama.cpp 1.2 skips the extra prediction layers in HY V4 Flash.')
     head = None if embedded and arch not in _LLAMA_SIDECAR_ONLY else _sidecar(model, path, arch)
     if not embedded and head is None:
         extra = (' Gemma 4 keeps its MTP head in a separate file; download it next to the model (its name contains "mtp-").'
@@ -315,11 +322,9 @@ def llamacpp(model, config, capabilities, path=None):
         return _result('red', f'This GGUF file has no MTP layers and there is no separate MTP head file for this model next to it, so there is nothing for MTP to use.{extra} Turn MTP off.')
     # Only a file that has MTP layers should ever be told to update the engine.
     if capabilities.get('mtp') is False:
-        build = capabilities.get('build')
         where = f'This llama.cpp (build {build})' if build else 'This llama.cpp'
         return _result('red', f'{where} has no MTP support (it arrived in build 9180). {_LLAMA_UPDATE}')
     notes = []
-    build = capabilities.get('build')
     since = _LLAMA_MTP_SINCE.get(arch)
     if since is None:
         if not isinstance(build, int) or build <= _LLAMA_CHECKED_THROUGH:

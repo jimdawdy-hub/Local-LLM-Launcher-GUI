@@ -2,12 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ENGINE_LABELS } from '../api.js'
 import { StatusBadge, FitVerdict, RingGauge } from '../components.jsx'
 
-const CATEGORY_TITLES = {
-  essential: 'Essential',
-  performance: 'Performance & memory',
-  api: 'Connection',
-}
-
 function adviceEngine(mode) {
   return mode.startsWith('vllm-') ? 'vllm' : mode
 }
@@ -37,35 +31,26 @@ function engineAvailable(mode, hardware) {
 }
 
 function UpstreamFlags({ options, source, onAdd }) {
-  const [search, setSearch] = useState('')
   const [name, setName] = useState('')
-  const results = options.filter((flag) => flag.flag.includes(search.trim().toLowerCase()))
-  const selected = results.find((flag) => flag.flag === name)
+  const selected = options.find((flag) => flag.flag === name)
   return (
-    <div className="stack" style={{ margin: '12px 0', gap: 8 }}>
-      <label className="stack" style={{ gap: 4 }}>
-        Search upstream CLI options
-        <input type="search" value={search} onChange={(event) => {
-          setSearch(event.target.value)
-          setName('')
-        }} />
-      </label>
-      <div className="row" style={{ flexWrap: 'wrap' }}>
+    <div className="stack upstream-flags">
+      <div className="row">
         <select aria-label="Upstream CLI option" value={selected?.flag ?? ''} onChange={(event) => setName(event.target.value)}>
-          <option value="">{results.length ? 'Choose an option' : 'No matching options'}</option>
-          {results.map((option) => (
+          <option value="">Browse {options.length} engine options</option>
+          {options.map((option) => (
             <option key={option.flag} value={option.flag} disabled={option.available === false}>
-              {option.flag}{option.argument ? ` ${option.argument}` : ''}{option.available === false ? ' (requires a different build)' : ''}
+              {option.flag}{option.argument ? ' ' + option.argument : ''}{option.available === false ? ' (requires a different build)' : ''}
             </option>
           ))}
         </select>
-        <button type="button" className="btn" disabled={!selected || selected.available === false || selected.manual}
+        <button type="button" className="btn btn-ghost" disabled={!selected || selected.available === false || selected.manual}
           onClick={() => onAdd(selected.flag)}>Add to raw flags</button>
       </div>
       <div className="small muted">
-        {selected?.manual && 'This option affects server access or tools. Enter it directly in Extra raw flags after checking the upstream reference. '}
-        {source.kind === 'installed' ? 'Options detected from the selected executable.' : 'Reference options. Check your engine version before launching.'}
-        {source.url && <> <a href={source.url} target="_blank" rel="noreferrer">Upstream reference {source.version}</a>.</>}
+        {selected?.manual && 'This option affects server access or tools. Check the documentation before entering it by hand. '}
+        {source.kind === 'installed' ? 'Options checked against the selected executable.' : 'Reference only. Check your engine version first.'}
+        {source.url && <> <a href={source.url} target="_blank" rel="noreferrer">Engine reference {source.version}</a>.</>}
       </div>
     </div>
   )
@@ -73,18 +58,22 @@ function UpstreamFlags({ options, source, onAdd }) {
 
 function FlagControl({ spec, value, onChange }) {
   const v = value ?? spec.default ?? ''
+  const attrs = { 'aria-label': spec.label, 'aria-describedby': 'hint-' + spec.key }
   if (spec.type === 'bool') {
+    // Older ik_llama.cpp favorites stored console color as on/off/auto.
+    const checked = spec.key === 'color' && typeof v === 'string' ? v === 'on' : !!v
     return (
       <label className="row small" style={{ cursor: 'pointer' }}>
-        <input type="checkbox" aria-label={spec.label} checked={!!v}
+        <input type="checkbox" {...attrs} checked={checked}
           onChange={(e) => onChange(e.target.checked)} />
-        {v ? 'On' : 'Off'}
+        {checked ? 'On' : 'Off'}
       </label>
     )
   }
   if (spec.type === 'choice') {
     return (
-      <select aria-label={spec.label} value={v ?? ''} onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}>
+      <select {...attrs} value={v ?? ''} onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}>
+        {v !== '' && !spec.choices.includes(v) && <option value={v}>{v} (saved)</option>}
         {spec.choices.map((c) => (
           <option key={String(c)} value={c ?? ''}>{c === null ? '(automatic)' : String(c)}</option>
         ))}
@@ -98,48 +87,143 @@ function FlagControl({ spec, value, onChange }) {
         <input type="range" min={spec.min} max={spec.max} step={spec.step || 0.01}
           value={num}
           onChange={(e) => onChange(parseFloat(e.target.value))}
-          aria-label={spec.label} />
+          {...attrs} />
         <span className="mono small" style={{ width: 44 }}>{num.toFixed(2)}</span>
       </span>
     )
   }
   if (spec.type === 'int') {
     return (
-      <input aria-label={spec.label} type="number" min={spec.min} max={spec.max} step={spec.step || 1}
-        value={v === '' ? '' : v}
-        placeholder="(automatic)"
+      <input {...attrs} type="number" min={spec.min} max={spec.max} step={spec.step || 1}
+        value={value ?? ''}
+        placeholder={spec.default ?? '(automatic)'}
         onChange={(e) => onChange(e.target.value === '' ? null : parseInt(e.target.value, 10))} />
     )
   }
+  if (spec.key === 'system_prompt' || spec.key === 'extra_args') {
+    return <textarea {...attrs} rows={2} value={v} onChange={e => onChange(e.target.value || null)} />
+  }
   return (
-    <input aria-label={spec.label} type={spec.secret ? 'password' : 'text'} value={v ?? ''}
+    <input {...attrs} type={spec.secret ? 'password' : 'text'} value={v ?? ''}
       placeholder="(not set)"
       onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)} />
   )
 }
 
-function FlagRow({ spec, value, rating, onChange }) {
-  const level = rating?.level ?? 'green'
+function FlagRow({ spec, value, suggested, rating, onChange, children }) {
+  const unavailable = spec.available === false
+  const resetValue = unavailable ? null : suggested ?? null
   return (
     <div className="flagrow">
-      <StatusBadge level={level === 'yellow' ? 'amber' : level}>{level === 'green' ? '✓' : level === 'yellow' ? '!' : '✕'}</StatusBadge>
-      <div>
+      <div className="flag-label">
         <div className="name">{spec.label}</div>
-        {spec.flag && <div className="flagname">{spec.flag}</div>}
+        <div className="row">
+          {spec.flag && <code className="flagname">{spec.flag}</code>}
+          {(value ?? null) !== resetValue && <button type="button" className="text-link" aria-label={'Reset ' + spec.label}
+            title="Restore the suggested setting" onClick={() => onChange(resetValue)}>Reset</button>}
+        </div>
       </div>
       <div className="control">
-        <FlagControl spec={spec} value={value} onChange={onChange} />
+        {unavailable
+          ? <span className="muted">Unavailable in this build</span>
+          : <FlagControl spec={spec} value={value} onChange={onChange} />}
+      </div>
+      <div className="flag-copy" id={'hint-' + spec.key}>
         <p className="help">{spec.help}</p>
-        {rating?.message && (
-          <div className={`why ${level}`}>{rating.message}</div>
-        )}
+        {children}
+        {rating?.message && <p className={'why ' + rating.level}>{rating.message}</p>}
       </div>
     </div>
   )
 }
 
-export default function Launch({ hardware, initialModel, notify, onLaunched }) {
+function DeviceChoices({ devices, value, onChange }) {
+  const selected = (value || '').split(',').filter(Boolean)
+  return devices.map(d => (
+    <div className="row device-choice" key={d.name}>
+      <label className="row">
+        <input type="checkbox" checked={selected.includes(d.name)}
+          onChange={event => {
+            const next = event.target.checked ? [...selected, d.name] : selected.filter(name => name !== d.name)
+            onChange(next.join(',') || null)
+          }} />{d.name}
+      </label>
+      <span className="small muted">{d.description?.split(' (')[0]}</span>
+    </div>
+  ))
+}
+
+function FlagPanel({ catalog, engineMode, config, suggested, setFlag, advice, hardware }) {
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
+  const allOptions = catalog.upstream_flags ?? []
+  const options = allOptions.filter(item => item.flag.includes(query))
+  const groups = new Map()
+  for (const flag of catalog.flags) {
+    if (engineMode === 'vllm-docker' && flag.key === 'numactl_interleave') continue
+    if (config.split_mode === 'none' && flag.key === 'tensor_split') continue
+    if (!config.use_mtp && flag.key === 'mtp_draft_max') continue
+    if (flag.available === false && config[flag.key] == null && !query) continue
+    const terms = [flag.label, flag.key, flag.flag, flag.negative_flag, flag.help, flag.section, ...(flag.choices ?? [])]
+    if (query && !terms.join(' ').toLowerCase().includes(query) && !(flag.key === 'extra_args' && options.length)) continue
+    if (!groups.has(flag.section)) groups.set(flag.section, [])
+    groups.get(flag.section).push(flag)
+  }
+  const numa = hardware?.numa
+  return (
+    <section className="section flag-panel">
+      <div className="section-head">
+        <h2>{query ? 'Search results' : 'Everyday settings'}</h2>
+        <div className="row flag-search">
+          <input type="search" aria-label="Search launch settings" placeholder="Find a setting or flag…" value={search}
+            onChange={event => setSearch(event.target.value)} />
+          {search && <button className="text-link" onClick={() => setSearch('')}>Clear</button>}
+        </div>
+      </div>
+      {!groups.size && <p className="view-message" role="status">No matching settings. Try “memory” or “port”.</p>}
+      {[...groups].map(([section, flags]) => {
+        const notes = flags.map(f => advice?.flags?.[f.key]?.level).filter(level => level === 'yellow' || level === 'red')
+        const rows = flags.map(spec => (
+          <FlagRow key={spec.key} spec={spec} value={config[spec.key]} suggested={suggested?.[spec.key]} rating={advice?.flags?.[spec.key]}
+            onChange={value => setFlag(spec.key, value)}>
+            {spec.key === 'device' && engineMode === 'llamacpp' &&
+              <DeviceChoices devices={hardware?.llama_devices ?? []} value={config.device} onChange={value => setFlag('device', value)} />}
+            {spec.key === 'numactl_interleave' && <p className="small muted">
+              {numa?.node_count === 1 ? 'This computer has one memory group, so this setting won’t help. ' : ''}
+              {numa?.numactl_path ? 'numactl is installed.' : 'numactl was not detected.'}
+            </p>}
+            {spec.key === 'extra_args' && allOptions.length > 0 &&
+              <UpstreamFlags options={options.length ? options : allOptions} source={catalog.upstream_source}
+                onAdd={flag => setFlag('extra_args', [config.extra_args?.trim(), flag].filter(Boolean).join(' ') + ' ')} />}
+          </FlagRow>
+        ))
+        if (query || section === 'Everyday settings') {
+          return <div className="flag-group" key={section}>
+            {query && <h3>{section}</h3>}
+            {rows}
+          </div>
+        }
+        return (
+          <details key={section} className="flag-group">
+            <summary>
+              {section}
+              {notes.length > 0 && <StatusBadge level={notes.includes('red') ? 'red' : 'amber'}>
+                {notes.length} {notes.length === 1 ? 'warning' : 'warnings'}
+              </StatusBadge>}
+              {numa?.node_count > 1 && flags.some(f => f.key === 'numactl_interleave') &&
+                <span className="small muted">NUMA nodes: {numa.node_count}. numactl {numa.numactl_path ? 'installed' : 'not installed'}.</span>}
+            </summary>
+            {rows}
+          </details>
+        )
+      })}
+    </section>
+  )
+}
+
+export default function Launch({ hardware, initialModel, notify, onLaunched, onModels, onHelp }) {
   const [models, setModels] = useState([])
+  const [modelStatus, setModelStatus] = useState('loading')
   const [repoId, setRepoId] = useState(initialModel?.repo_id ?? '')
   const [engineMode, setEngineMode] = useState(null)
   const [catalog, setCatalog] = useState(null)
@@ -147,7 +231,7 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
   const [config, setConfig] = useState({})
   const [presets, setPresets] = useState([])
   const [activePreset, setActivePreset] = useState(null)
-  const [advice, setAdvice] = useState(null)
+  const [checked, setChecked] = useState(null)
   const [adviceError, setAdviceError] = useState(null)
   const [launching, setLaunching] = useState(false)
   const [previous, setPrevious] = useState(null)
@@ -160,6 +244,9 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
   const configEdited = useRef(false)
 
   const model = useMemo(() => models.find((m) => m.repo_id === repoId), [models, repoId])
+  // Keep the review in place while editing. Only the matching result permits launch.
+  const advice = checked?.model === model && checked?.engineMode === engineMode ? checked?.result : null
+  const checking = !advice || checked.config !== config
 
   useEffect(() => {
     let active = true
@@ -167,8 +254,9 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
       if (!active) return
       const list = r?.models ?? []
       setModels(list)
+      setModelStatus('ready')
       if (!repoId && list.length > 0) setRepoId(initialModel?.repo_id ?? list[0].repo_id)
-    }).catch(() => { if (active) setModels([]) })
+    }).catch(() => { if (active) setModelStatus('error') })
     return () => { active = false }
   }, [])
 
@@ -226,13 +314,12 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
     if (!model || !engineMode) return
     let active = true
     let sequence = 0
-    setAdvice(null)
     setAdviceError(null)
     const fetchAdvice = () => {
       const request = ++sequence
       api.advise(adviceEngine(engineMode), model.repo_id, config, engineMode)
-        .then((result) => { if (active && request === sequence) { setAdvice(result); setAdviceError(null) } })
-        .catch((error) => { if (active && request === sequence) { setAdvice(null); setAdviceError(error.message) } })
+        .then((result) => { if (active && request === sequence) { setChecked({ model, engineMode, config, result }); setAdviceError(null) } })
+        .catch((error) => { if (active && request === sequence) { setChecked(null); setAdviceError(error.message) } })
     }
     clearTimeout(debounce.current)
     debounce.current = setTimeout(fetchAdvice, 250)
@@ -250,6 +337,10 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
       if (key === "split_mode" && value === "none") delete next.tensor_split
       if (key === "system_prompt" && value) delete next.system_prompt_file
       if (key === "system_prompt_file" && value) delete next.system_prompt
+      if (key === 'disable_multimodal' && value) delete next.enable_multimodal
+      if (key === 'enable_multimodal' && value) delete next.disable_multimodal
+      if (key === 'no_chat_input_special' && value) next.jinja = true
+      if (key === 'jinja' && value === false) delete next.no_chat_input_special
       if (value === null || value === undefined) delete next[key]
       else next[key] = value
       return next
@@ -282,25 +373,23 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
     }
   }
 
+  if (modelStatus === 'loading') return <p role="status">Checking installed models…</p>
   if (models.length === 0) {
     return (
-      <div className="empty">No models installed yet — grab one on the Models tab first.</div>
+      <div className="section empty">
+        <h2>{modelStatus === 'error' ? 'Could not load your model library' : 'Choose your first model'}</h2>
+        <p>{modelStatus === 'error' ? 'Open Models to try again.' : 'Download a model or add a local folder in Settings.'}</p>
+        <button className="btn btn-primary" onClick={onModels}>Open Models</button>
+        <button className="btn btn-ghost" onClick={onHelp}>First launch help</button>
+      </div>
     )
   }
 
-  const flags = (catalog?.flags ?? []).filter((f) =>
-    !(engineMode === "vllm-docker" && f.key === "numactl_interleave") &&
-    !(config.split_mode === "none" && f.key === "tensor_split") &&
-    !(!config.use_mtp && f.key === "mtp_draft_max"))
-  const grouped = ['essential', 'performance', 'api'].map((cat) => ({
-    cat, items: flags.filter((f) => f.category === cat && !f.advanced),
-  }))
-  const advanced = flags.filter((f) => f.advanced)
   const engineMissing = engineMode && !engineAvailable(engineMode, hardware)
   const level = engineMissing || adviceError ? 'red' : advice?.overall?.level
   // Red from the memory estimate alone is advice, not a hard stop.
   const warned = level === 'red' && !engineMissing && !adviceError && advice?.overall?.override === true
-  const ggufChoices = model?.gguf_files ?? []
+  const ggufChoices = (model?.gguf_files ?? []).filter(file => !file.companion)
 
   const budget = advice?.budget
   const budgetPct = budget?.available_gb > 0
@@ -308,193 +397,106 @@ export default function Launch({ hardware, initialModel, notify, onLaunched }) {
     : 0
 
   return (
-    <>
-      {/* MODEL & ENGINE PICKER */}
-      <div className="section">
-        <div className="section-head">
-          <div>
-            <div className="section-title">Configuration</div>
-            <div className="section-subtitle">Select model, engine, and tune parameters</div>
-          </div>
-        </div>
-        <div style={{ padding: '14px 20px' }} className="stack">
-          {initialModel?.engine_mode && initialModel?.config && initialModel.repo_id === repoId && <p className="small muted">Editing a copy of “{initialModel.name}”. Review the settings below before launching.</p>}
-          {previous && <div className="previous-launch">
-            <button className="btn btn-ghost sm" disabled={previous.config == null || !!previous.config_save_error || configLoading || launching}
-              onClick={restorePrevious}>Reload previous settings</button>
-            <p className="small" style={{ marginTop: 6 }}>
-              Previous load: <strong>{{ successful: 'Successful', failed: 'Failed', loading: 'Still loading', unknown: 'Outcome unavailable' }[previous.load_status] ?? 'Outcome unavailable'}</strong>
-              {' · '}{ENGINE_LABELS[previous.engine] ?? previous.engine}
-              {previous.started_at && ` · ${new Date(previous.started_at).toLocaleString()}`}
-              {previous.load_status === 'successful' && !previous.running && ' · Server stopped'}
-            </p>
-            {previous.failure_explanation && <p className="small muted">{previous.failure_explanation}</p>}
-            {previous.config_save_error && <p className="small muted">{previous.config_save_error}</p>}
-            {previous.config == null && <p className="small muted">This older launch has no saved settings.</p>}
-          </div>}
-          {previousError && <p className="small muted">Previous settings could not be loaded: {previousError}</p>}
-          <div className="grid2">
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="small muted">Model</span>
-              <select aria-label="Model" value={repoId} onChange={(e) => setRepoId(e.target.value)}>
-                {models.map((m) => (
-                  <option key={m.repo_id + m.path} value={m.repo_id}>
-                    {m.repo_id} ({m.size_gb} GB{m.quant ? `, ${m.quant}` : ''})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="small muted">Engine</span>
-              <select aria-label="Engine" value={engineMode ?? ''} onChange={(e) => setEngineMode(e.target.value)}>
-                {Object.entries(ENGINE_LABELS).map(([mode, label]) => (
-                  <option key={mode} value={mode} disabled={!engineAvailable(mode, hardware)}>
-                    {label}{!engineAvailable(mode, hardware) ? ' — not installed' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          {['llamacpp', 'ikllama'].includes(engineMode) && ggufChoices.length > 1 && (
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="small muted">Which file (compression level)</span>
-              <select value={config.gguf_file ?? ggufChoices[0].filename}
-                onChange={(e) => setFlag('gguf_file', e.target.value)}>
-                {ggufChoices.map((f) => (
-                  <option key={f.filename} value={f.filename}>
-                    {f.filename} ({f.size_gb} GB)
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          {presets.length > 0 && (
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <span className="small muted">Presets:</span>
-              {presets.map((p) => (
-                <button key={p.name}
-                  className={`btn ${activePreset === p.name ? 'btn-primary' : 'btn-ghost'} sm`}
-                  title={p.description}
-                  disabled={configLoading} onClick={() => applyPreset(p)}>
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="section" style={{ padding: '14px 20px' }}>
-        <div className="small">NUMA nodes (groups of CPU cores with their own memory, found on multi-socket machines): {hardware?.numa?.node_count ?? 'unknown'}.
-          {' '}numactl tool {hardware?.numa?.numactl_path ? 'installed' : 'not installed'}.
-          {hardware?.numa?.node_count === 1 && ' With a single node, the NUMA settings have nothing to spread across and won\'t help.'}
-          {' '}These settings are optional; machines with several nodes can benefit, but compare speeds before keeping one.</div>
-        {engineMode === 'llamacpp' && <div className="small" style={{ marginTop: 8 }}>
-          llama.cpp devices: {(hardware?.llama_devices ?? []).length
-            ? hardware.llama_devices.map((d) => d.description ? `${d.name} (${d.description.split(' (')[0]})` : d.name).join(', ')
-            : 'not detected; leave device selection unset or enter names from llama-server --list-devices.'}
-          {(hardware?.llama_devices ?? []).length > 0 && <div className="row" style={{ flexWrap: 'wrap' }}>
-            {hardware.llama_devices.map((d) => <label key={d.name} title={d.description} className="row">
-              <input type="checkbox" checked={(config.device || '').split(',').includes(d.name)}
-                onChange={(event) => {
-                  const selected = (config.device || '').split(',').filter(Boolean)
-                  setFlag('device', (event.target.checked ? [...selected, d.name] : selected.filter((name) => name !== d.name)).join(',') || null)
-                }} />{d.name}
-            </label>)}
-          </div>}
+    <div className="launch-layout">
+      <section className="section launch-config stack" aria-label="Model and engine">
+        {initialModel?.engine_mode && initialModel?.config && initialModel.repo_id === repoId && <p className="small muted">Editing a copy of “{initialModel.name}”. Review the settings below before launching.</p>}
+        {previous && <div className="previous-launch">
+          <button className="btn btn-ghost sm" disabled={previous.config == null || !!previous.config_save_error || configLoading || launching}
+            onClick={restorePrevious}>Reload previous settings</button>
+          <p className="small" style={{ marginTop: 6 }}>
+            Previous load: <strong>{{ successful: 'Successful', failed: 'Failed', loading: 'Still loading', unknown: 'Outcome unavailable' }[previous.load_status] ?? 'Outcome unavailable'}</strong>
+            {' · '}{ENGINE_LABELS[previous.engine] ?? previous.engine}
+            {previous.started_at && ` · ${new Date(previous.started_at).toLocaleString()}`}
+            {previous.load_status === 'successful' && !previous.running && ' · Server stopped'}
+          </p>
+          {previous.failure_explanation && <p className="small muted">{previous.failure_explanation}</p>}
+          {previous.config_save_error && <p className="small muted">{previous.config_save_error}</p>}
+          {previous.config == null && <p className="small muted">This older launch has no saved settings.</p>}
         </div>}
-      </div>
-      {adviceError && <div className="section" role="alert" style={{ padding: '14px 20px', color: 'var(--nogo)' }}>{adviceError}</div>}
-      {/* FIT VERDICT + VRAM */}
-      {engineMissing && (
-        <div className="section">
-          <div style={{ padding: '14px 20px' }}>
-            <FitVerdict overall={{
-              level: 'red',
-              headline: `${ENGINE_LABELS[engineMode]} is not installed on this computer. ` +
-                (['llamacpp', 'ikllama', 'exllamav3'].includes(engineMode)
-                  ? 'See the Settings tab for install instructions.'
-                  : engineMode === 'sglang'
-                    ? 'Install SGLang (pip install sglang).'
-                    : engineMode === 'tgi'
-                      ? 'Pull the Hugging Face TGI Docker image shown in Settings.'
-                    : 'Install vLLM (pip install vllm) or pull the vllm/vllm-openai Docker image.'),
-            }} />
-          </div>
+        {previousError && <p className="small muted">Previous settings could not be loaded: {previousError}</p>}
+        <div className="grid2">
+          <label className="stack" style={{ gap: 4 }}>
+            <span className="small muted">Model</span>
+            <select aria-label="Model" value={repoId} onChange={(e) => setRepoId(e.target.value)}>
+              {models.map((m) => (
+                <option key={m.repo_id + m.path} value={m.repo_id}>
+                  {m.repo_id} ({m.size_gb} GB{m.quant ? `, ${m.quant}` : ''})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="stack" style={{ gap: 4 }}>
+            <span className="small muted">Engine</span>
+            <select aria-label="Engine" value={engineMode ?? ''} onChange={(e) => setEngineMode(e.target.value)}>
+              {Object.entries(ENGINE_LABELS).map(([mode, label]) => (
+                <option key={mode} value={mode} disabled={!engineAvailable(mode, hardware)}>
+                  {label}{!engineAvailable(mode, hardware) ? ' — not installed' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-      )}
-      {!engineMissing && advice && (
-        <div className="section">
-          <div style={{ padding: '14px 20px' }} className="stack">
-            <FitVerdict overall={advice.overall} />
-            {budget?.available_gb != null && !budget.fit_unknown && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                <RingGauge percent={budgetPct} color={budgetPct > 90 ? 'var(--nogo)' : budgetPct > 70 ? 'var(--caution)' : 'var(--go)'} />
-                <div>
-                  <div style={{ fontSize: 16, fontWeight: 700 }}>{budget.needed_gb?.toFixed(1)} / {budget.available_gb?.toFixed(1)} GB</div>
-                  <div className="small muted">Memory needed vs. available ({budget.basis})</div>
-                </div>
+
+        {['llamacpp', 'ikllama'].includes(engineMode) && ggufChoices.length > 1 && (
+          <label className="stack" style={{ gap: 4 }}>
+            <span className="small muted">Which file (compression level)</span>
+            <select value={config.gguf_file ?? ggufChoices[0].filename}
+              onChange={(e) => setFlag('gguf_file', e.target.value)}>
+              {ggufChoices.map((f) => (
+                <option key={f.filename} value={f.filename}>
+                  {f.filename} ({f.size_gb} GB)
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {presets.length > 0 && (
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <span className="small muted">Presets</span>
+            {presets.map((p) => (
+              <button key={p.name}
+                className={`btn ${activePreset === p.name ? 'btn-primary' : 'btn-ghost'} sm`}
+                title={p.description} aria-pressed={activePreset === p.name}
+                disabled={configLoading} onClick={() => applyPreset(p)}>
+                {p.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <aside className="section launch-review stack" aria-label="Launch review">
+        <h2>Memory check</h2>
+        {engineMissing && <p role="alert">{ENGINE_LABELS[engineMode]} isn’t installed. Open Settings for setup instructions.</p>}
+        {catalogError && <p role="alert" className="inline-error">{catalogError}</p>}
+        {adviceError && <p role="alert" className="inline-error">{adviceError}</p>}
+        {!engineMissing && !advice && !adviceError && <p role="status">Checking configuration…</p>}
+        {!engineMissing && advice && <>
+          {budget?.available_gb > 0 && !budget.fit_unknown && (
+            <div className="row budget-summary">
+              <RingGauge percent={budgetPct} color={level === 'red' ? 'var(--nogo)' : level === 'yellow' ? 'var(--caution)' : 'var(--go)'} />
+              <div>
+                <strong>{budget.needed_gb?.toFixed(1)} / {budget.available_gb?.toFixed(1)} GB</strong>
+                <p className="small muted">Estimated use · {budget.basis}</p>
               </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* FLAGS */}
-      <div className="section">
-        <div style={{ padding: '14px 20px' }}>
-          {grouped.map(({ cat, items }) => items.length > 0 && (
-            <div key={cat} style={{ marginBottom: 14 }}>
-              <div className="section-label">{CATEGORY_TITLES[cat]}</div>
-              {items.map((spec) => (
-                <FlagRow key={spec.key} spec={spec}
-                  value={config[spec.key]}
-                  rating={advice?.flags?.[spec.key]}
-                  onChange={(v) => setFlag(spec.key, v)} />
-              ))}
             </div>
-          ))}
-          {advanced.length > 0 && (
-            <details className="advanced">
-              <summary>Advanced settings — most people never need these</summary>
-              {catalog?.upstream_flags?.length > 0 && (
-                <UpstreamFlags key={engineMode} options={catalog.upstream_flags} source={catalog.upstream_source}
-                  onAdd={(flag) => setFlag('extra_args', [config.extra_args?.trim(), flag].filter(Boolean).join(' ') + ' ')} />
-              )}
-              {advanced.map((spec) => (
-                <FlagRow key={spec.key} spec={spec}
-                  value={config[spec.key]}
-                  rating={advice?.flags?.[spec.key]}
-                  onChange={(v) => setFlag(spec.key, v)} />
-              ))}
-            </details>
           )}
-        </div>
-      </div>
-      {catalogError && <p role="alert" className="small">{catalogError}</p>}
-
-      {/* LAUNCH BAR */}
-      <div className="section">
-        <div className="section-head">
-          <div className="small muted">
-            {warned
-              ? 'The memory estimate says this won\u2019t fit. You can still try; it may fail to load or crash.'
-              : level === 'red'
-              ? 'Fix the red items above before launching.'
-              : level === 'yellow'
-                ? 'You can launch, but read the yellow notes first.'
-                : advice ? 'All clear for your hardware.' : 'Checking configuration…'}
-          </div>
-          <button
-            className={`launchbtn ${warned ? 'warned' : level === 'yellow' ? 'caution' : level === 'red' ? 'nogo' : ''}`}
-            disabled={launching || configLoading || (level === 'red' && !warned) || !advice}
-            onClick={launch}>
-            {launching ? 'Launching…' : warned ? 'BAD IDEA – YOU HAVE BEEN WARNED' : level === 'yellow' ? 'Launch anyway' : 'Launch'}
-          </button>
-        </div>
-      </div>
-    </>
+          <FitVerdict overall={advice.overall} />
+          {warned && <p className="small">The estimate is over budget. Trying anyway may cause the server to crash.</p>}
+        </>}
+        <button
+          className={`launchbtn ${warned ? 'warned' : level === 'yellow' ? 'caution' : level === 'red' ? 'nogo' : ''}`}
+          disabled={launching || configLoading || !catalog || (level === 'red' && !warned) || checking}
+          onClick={launch}>
+          {launching ? 'Launching…' : checking && advice ? 'Checking…' : warned ? 'BAD IDEA – YOU HAVE BEEN WARNED' : level === 'yellow' ? 'Launch anyway' : 'Launch'}
+        </button>
+        <button className="text-link" onClick={onHelp}>Help with launching</button>
+      </aside>
+      {catalog
+        ? <FlagPanel key={engineMode} catalog={catalog} engineMode={engineMode} config={config} suggested={presets[0]?.config}
+            setFlag={setFlag} advice={advice} hardware={hardware} />
+        : !catalogError && <p role="status">Loading settings…</p>}
+    </div>
   )
 }

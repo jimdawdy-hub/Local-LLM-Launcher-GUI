@@ -67,8 +67,8 @@ class UpdateManager:
             except (OSError, subprocess.SubprocessError):
                 backend = 'cpu'
         if engine == 'vllm':
-            if not (3, 10) <= sys.version_info[:2] <= (3, 13):
-                reasons.append('vLLM source builds need Python 3.10–3.13; run the launcher with a supported Python.')
+            if not (3, 11) <= sys.version_info[:2] <= (3, 14):
+                reasons.append('vLLM source builds need Python 3.11–3.14. Run the launcher with a supported Python.')
             try:
                 version = tuple(int(x) for x in self._capture(['g++', '-dumpfullversion']).split('.')[:2])
                 if version < (11, 3):

@@ -10,30 +10,29 @@ from ._args import build_args_and_env
 from .mtp import is_head
 from .placement import validate, wrap
 from .. import catalog, cli_options, hardware
-
-
-def is_mmproj(name: str) -> bool:
-    """llama.cpp's image-projector files ("mmproj-*.gguf"); loaded only through --mmproj."""
-    return "mmproj" in name.lower()
+from ..discovery import gguf_companion
 
 
 def pick_gguf_path(model: Dict[str, Any], config: Dict[str, Any]) -> str:
     files = model.get("gguf_files") or []
     wanted = config.get("gguf_file")
+    if wanted and gguf_companion(wanted):
+        raise ValueError("Choose the main model GGUF file. A draft or image projector cannot run by itself.")
     if wanted:
         for f in files:
             if f["filename"] == wanted:
                 return f["path"]
-    # A separate MTP head or image-projector (mmproj) file is never the model itself.
-    models = [f for f in files if not is_head(f["filename"]) and not is_mmproj(f["filename"])]
     if files:
-        return (models or files)[0]["path"]
+        models = [f for f in files if not gguf_companion(f["filename"])]
+        if not models:
+            raise ValueError("Download the main model GGUF file before starting its draft or image projector.")
+        return next((f["path"] for f in models if not is_head(f["filename"])), models[0]["path"])
     return model["path"]
 
 
 def unsupported_server_options(config: Dict[str, Any], binary: str) -> Dict[str, str]:
-    selected = [key for key in ('system_prompt', 'system_prompt_file', 'color')
-                if config.get(key) not in (None, '')]
+    selected = [key for key in ('system_prompt', 'system_prompt_file', 'color', 'no_chat_input_special')
+                if config.get(key)]
     if not selected:
         return {}
     support = hardware.llama_capabilities(binary).get('server_options', {})
@@ -64,6 +63,8 @@ def build(model: Dict[str, Any], config: Dict[str, Any], binary: str = "llama-se
             raise ValueError("ik_llama.cpp requires a GGUF model.")
         if isinstance(cfg.get("ctx_shift"), bool):
             cfg["ctx_shift"] = "on" if cfg["ctx_shift"] else "off"
+        if isinstance(cfg.get("color"), str):
+            cfg["color"] = cfg["color"] == "on"
         known = {option["flag"] for option in cli_options.installed_options(engine, binary)}
         unsupported = [flag["flag"] for flag in catalog.load_catalog(engine)["flags"]
                        if flag.get("flag") and cfg.get(flag["key"]) not in (None, "", False)

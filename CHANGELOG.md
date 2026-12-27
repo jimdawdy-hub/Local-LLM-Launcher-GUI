@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Put everyday controls first in Launch. Search by name, flag or explanation.
+  Closed groups show warning counts. The memory check stays visible on desktop.
+- Add searchable Help, larger explanations, and a reset for individual settings.
+- Refresh the engine references and distinguish ExLlamaV3 from TabbyAPI.
+  Update SGLang's optional dependency and the Python check for vLLM builds.
+- Guide setup for Qwen4, Amazon Ergo, Inkling 2 and other recent models.
+  Label GGUF helper files and check draft support against the llama.cpp build.
+  See the [engine and interface review](docs/research/2026-12-27-launcher-update.md).
+
 ## 2026-11-30 · v0.6.5
 
 - Discover local model servers from their processes and listening ports,

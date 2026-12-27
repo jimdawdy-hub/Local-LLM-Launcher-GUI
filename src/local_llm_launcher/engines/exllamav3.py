@@ -34,6 +34,9 @@ def build(model: dict, config: dict, tabbyapi_path: str) -> dict:
         raise ValueError("Tensor parallel must be true, false, or automatic.")
     if config.get("tensor_parallel_backend") not in (None, "native", "nccl"):
         raise ValueError("Choose the native or NCCL tensor parallel backend.")
+    layers = config.get("sparse_kv_sysmem_layers")
+    if layers is not None and (type(layers) is not int or layers < 0):
+        raise ValueError("Sparse cache layers must be a whole number of zero or more.")
     port = config.get("port", 5000)
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Port must be from 1 to 65535.")

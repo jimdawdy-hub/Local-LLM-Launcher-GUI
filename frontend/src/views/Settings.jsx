@@ -14,14 +14,14 @@ brew install llama.cpp`,
 }
 
 const SGLANG_INSTALL = `# Install SGLang (requires Python 3.11+ and an NVIDIA GPU):
-pip install 'sglang==0.5.22'
+pip install 'sglang==1.0.1'
 
 # On Linux, SGLang's first GPU launch may also need a matching CUDA toolkit,
 # a C++ compiler, and Ninja for JIT kernels.
 
 # Or with uv (faster):
 pip install uv
-uv pip install 'sglang==0.5.22'`
+uv pip install 'sglang==1.0.1'`
 
 const TGI_INSTALL = `docker pull ghcr.io/huggingface/text-generation-inference:3.3.7`
 

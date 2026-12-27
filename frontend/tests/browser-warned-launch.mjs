@@ -42,8 +42,9 @@ try {
       check(!refresh.disabled, 'Hardware refresh timed out');
     }
     [...document.querySelectorAll('nav button')].find(b=>b.textContent.endsWith('Launch')).click();
-    await wait(900);
     const btn = () => document.querySelector('.launchbtn');
+    const warningDeadline = Date.now() + 5000;
+    while ((!btn() || btn().disabled) && Date.now() < warningDeadline) await wait(30);
     check(!btn().disabled, 'Memory-only red verdict still blocks launch');
     check(btn().classList.contains('warned'), 'Warned button lacks its red style');
     check(btn().textContent.trim() === 'BAD IDEA – YOU HAVE BEEN WARNED', 'Wrong warned label: ' + btn().textContent);
@@ -52,12 +53,13 @@ try {
     await wait(300);
     check(launches === 1, 'Warned button did not try to launch');
     verdict = {level:'red', headline:'This is a GGUF file; use llama.cpp.', details:[]};
-    const advanced = document.querySelector('details');
-    const ctx = document.querySelector('input[type="number"]');
+    const ctx = document.querySelector('[aria-label="Context window size"]');
     check(ctx, 'No setting to change');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(ctx, String(Number(ctx.value || 4096) + 1));
     ctx.dispatchEvent(new Event('input',{bubbles:true}));
-    await wait(900);
+    const blockedDeadline = Date.now() + 5000;
+    while (!btn().classList.contains('nogo') && Date.now() < blockedDeadline) await wait(30);
+    check(document.querySelector('.launch-review').innerText.includes('use llama.cpp'), 'Missing hard-block reason');
     check(btn().disabled, 'Hard blocker permits launch');
     check(!btn().classList.contains('warned'), 'Hard blocker shows the warned button');
     return 'Memory-only red launches as a warning; hard blockers stay disabled';

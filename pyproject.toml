@@ -21,7 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
-sglang = ["sglang==0.5.22"]
+sglang = ["sglang==1.0.1"]
 
 [project.scripts]
 local-llm-launcher = "local_llm_launcher.__main__:main"

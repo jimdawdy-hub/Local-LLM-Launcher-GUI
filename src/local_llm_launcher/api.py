@@ -229,6 +229,8 @@ def api_catalog(engine: str, mode: Optional[str] = None):
         base = catalog.load_catalog(engine)
     except ValueError as e:
         raise HTTPException(404, str(e))
+    if engine == "sglang":
+        return {**base, **cli_options.published_options(engine, None, base["flags"])}
     if engine not in (*catalog.GGUF_ENGINES, "vllm"):
         return base
     if engine == "vllm":
@@ -237,9 +239,15 @@ def api_catalog(engine: str, mode: Optional[str] = None):
     else:
         binary = get_hardware()["engines"].get(f"{engine}_path")
     flags = base["flags"]
+    advertised = {option["flag"] for option in cli_options.installed_options(engine, binary)}
     if engine == "ikllama":
-        advertised = {option["flag"] for option in cli_options.installed_options(engine, binary)}
         flags = [flag for flag in flags if not advertised or not flag.get("flag") or flag["flag"] in advertised]
+    elif advertised:
+        # Some builds implement the old memory switches through --load-mode.
+        if "--load-mode" in advertised:
+            advertised.update(("--mlock", "--no-mmap"))
+        flags = [{**f, "available": False} if f.get("flag") and f["flag"] not in advertised else f
+                 for f in flags]
     return {**base, "flags": flags, **cli_options.published_options(engine, binary, flags)}
 
 

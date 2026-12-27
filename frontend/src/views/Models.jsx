@@ -94,8 +94,8 @@ function PickFileModal({ repo, onClose, onStart }) {
         {repo.is_gguf ? (
           <>
             <p className="small muted" style={{ margin: '8px 0 12px' }}>
-              GGUF models come in several compression levels (quantizations). Pick one file —
-              Q4_K_M is the usual sweet spot between quality and size.
+              Pick one main file. Q4_K_M usually balances quality and size.
+              Drafts and image projectors are optional files that need a matching model.
             </p>
             <table className="plain">
               <tbody>
@@ -103,6 +103,7 @@ function PickFileModal({ repo, onClose, onStart }) {
                   <tr key={f.filename}>
                     <td className="mono small">
                       {f.filename}
+                      {f.companion && <div className="muted">{f.companion} · requires the main model</div>}
                       {f.parts > 1 && (
                         <div className="muted">
                           {f.missing_parts?.length

@@ -186,6 +186,48 @@ def test_max_model_len_above_model_limit_yellow():
     assert a["flags"]["max_model_len"]["level"] == "yellow"
 
 
+@pytest.mark.parametrize("engine", ["sglang", "vllm"])
+@pytest.mark.parametrize("name,expected", [
+    ("Qwen/Qwen4-35B-A3B", "qwen4"), ("StepFun/Step-5-Preview", "step5"),
+    ("ThinkingMachines/Inkling-2-Small", "inkling"),
+    ("DeepSeek/DeepSeek-V4.1-Flash", "deepseek_v41"),
+])
+def test_current_model_parser_guidance(engine, name, expected):
+    model = {**safetensors_model(size_gb=3), "repo_id": name}
+    if engine == "sglang":
+        expected = expected.replace("_", "-")
+    note = advisor.advise(engine, model, {}, DUAL_GPU_16GB)["flags"]["reasoning_parser"]
+    assert expected in note["message"]
+    matching = advisor.advise(engine, model, {"reasoning_parser": expected}, DUAL_GPU_16GB)
+    assert "reasoning_parser" not in matching["flags"]
+    assert not matching["effective_config"]["trust_remote_code"]
+
+
+def test_sglang_ergo_uses_native_parsers_and_inkling_2_names_differ():
+    model = {**safetensors_model(size_gb=3), "repo_id": "Amazon-FMR/Ergo-mxfp8"}
+    assert "reasoning_parser" not in advisor.advise("sglang", model, {}, DUAL_GPU_16GB)["flags"]
+    flags = advisor.advise("sglang", model, {"tool_call_parser": "qwen4"}, DUAL_GPU_16GB)["flags"]
+    assert "unset" in flags["tool_call_parser"]["message"]
+    model["repo_id"] = "ThinkingMachines/Inkling-2-Small"
+    flags = advisor.advise("sglang", model, {"tool_call_parser": "inkling"}, DUAL_GPU_16GB)["flags"]
+    assert "inkling2" in flags["tool_call_parser"]["message"]
+
+
+def test_named_checkpoint_uses_nested_text_metadata_for_context_and_parser():
+    model = safetensors_model(size_gb=3, config={"text_config": {
+        "model_type": "qwen4_moe", "max_position_embeddings": 4096}})
+    advice = advisor.advise("vllm", model, {"max_model_len": 8192}, DUAL_GPU_16GB)
+    assert "qwen4" in advice["flags"]["reasoning_parser"]["message"]
+    assert "4,096" in advice["flags"]["max_model_len"]["message"]
+    assert advisor.presets("vllm", model, DUAL_GPU_16GB)[1]["config"]["max_model_len"] == 4096
+
+
+def test_lfm3_omni_thinking_recommendation():
+    model = {**gguf_model(), "repo_id": "LiquidAI/LFM3-Omni-GGUF"}
+    assert "off" in advisor.advise("llamacpp", model, {}, CPU_ONLY)["flags"]["reasoning"]["message"]
+    assert "reasoning" not in advisor.advise("llamacpp", model, {"reasoning": "off"}, CPU_ONLY)["flags"]
+
+
 def test_reasoning_parser_hint_for_qwen3():
     m = safetensors_model(size_gb=8.0, params=8.0)
     m["repo_id"] = "Qwen/Qwen3-8B"
@@ -738,7 +780,8 @@ def _write_safetensors(path, tensors):
     path.write_bytes(struct.pack('<Q', len(data)) + data)
 
 
-def test_vllm_text_only_subtracts_vision_encoder_weights(tmp_path):
+@pytest.mark.parametrize("engine, switch", [("vllm", "language_model_only"), ("sglang", "disable_multimodal")])
+def test_text_only_subtracts_vision_encoder_weights(tmp_path, engine, switch):
     _write_safetensors(tmp_path / "model.safetensors", {
         "model.visual.blocks.0.attn.qkv.weight": int(1.5 * GB),
         "model.multi_modal_projector.linear.weight": int(0.5 * GB),
@@ -746,8 +789,8 @@ def test_vllm_text_only_subtracts_vision_encoder_weights(tmp_path):
     })
     m = safetensors_model(size_gb=8.0, params=8.0, multimodal=True)
     m["path"] = str(tmp_path)
-    off = advisor.advise("vllm", m, {"tensor_parallel_size": 2}, DUAL_GPU_16GB)
-    on = advisor.advise("vllm", m, {"tensor_parallel_size": 2, "language_model_only": True}, DUAL_GPU_16GB)
+    off = advisor.advise(engine, m, {"tensor_parallel_size": 2}, DUAL_GPU_16GB)
+    on = advisor.advise(engine, m, {"tensor_parallel_size": 2, switch: True}, DUAL_GPU_16GB)
     assert off["budget"]["weights_gb"] == 8.0
     assert on["budget"]["weights_gb"] == 6.0
     assert on["budget"]["needed_gb"] == round(off["budget"]["needed_gb"] - 2.0, 1)
