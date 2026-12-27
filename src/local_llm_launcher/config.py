@@ -19,6 +19,10 @@ DEFAULTS: Dict[str, Any] = {
     "llamacpp_path": None,
     "ikllama_path": None,
     "tabbyapi_path": None,
+    "strata_path": None,
+    "ninfer_path": None,
+    "tensorfold_path": None,
+    "local_model_paths": [],
     "vllm_path": None,
     "lan_access": False,
     "favorites": [],
@@ -82,7 +86,17 @@ class Settings:
             raise ValueError("Unknown record collection.")
         with self._lock, self._file_lock:
             self.data = self._read()
-            self._commit({key: [*self.data[key], record]})
+            records = self.data[key]
+            if key == "favorites" and record.get("default_for_model"):
+                records = [dict(f, default_for_model=False) if f.get("default_for_model")
+                           and f["repo_id"] == record["repo_id"] else f for f in records]
+            self._commit({key: [*records, record]})
+
+    def clear_default(self, favorite_id: str) -> None:
+        with self._lock, self._file_lock:
+            self.data = self._read()
+            self._commit({"favorites": [dict(f, default_for_model=False) if f["id"] == favorite_id else f
+                                        for f in self.data["favorites"]]})
 
     @property
     def favorites_archive(self) -> Path:

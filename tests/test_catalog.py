@@ -24,11 +24,16 @@ def test_every_flag_has_required_fields():
 def test_common_controls_come_first_and_raw_flags_last():
     for engine in catalog.ENGINES:
         flags = catalog.load_catalog(engine)["flags"]
-        assert flags[0]["key"] in {"ctx_size", "context_length", "max_model_len", "max_total_tokens", "max_seq_len"}
+        if engine == "strata":
+            assert flags[0]["key"] == "port"
+        else:
+            assert flags[0]["key"] in {"ctx_size", "context_length", "max_model_len", "max_total_tokens", "max_seq_len"}
         assert 1 <= sum(f["section"] == "Everyday settings" for f in flags) <= 4
         assert len({f["key"] for f in flags}) == len(flags)
-        if engine != "exllamav3":
+        if engine not in ("exllamav3", "strata", "ninfer", "tensorfold"):
             assert flags[-1]["key"] == "extra_args"
+        else:
+            assert all(f["key"] != "extra_args" for f in flags)
 
 
 def test_defaults_returns_flat_config():

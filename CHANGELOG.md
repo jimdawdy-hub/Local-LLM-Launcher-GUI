@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Run llama-bench on one or two local GGUF files. Chart prefill, decode
+  and combined speeds at matching depths, sweep hardware settings and
+  export each run. Test a running server with a fixed message.
+- Estimate memory before download, remember a successful configuration
+  on request and preview a reversible change when memory is tight.
+- Add local launch settings for Strata, NInfer and TensorFold.
 - Put everyday controls first in Launch. Search by name, flag or explanation.
   Closed groups show warning counts. The memory check stays visible on desktop.
 - Add searchable Help, larger explanations, and a reset for individual settings.

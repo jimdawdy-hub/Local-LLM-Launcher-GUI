@@ -1,6 +1,12 @@
 import { PALETTES } from '../palettes.js'
 import { useEffect, useRef, useState } from 'react'
-import { api } from '../api.js'
+import { api, ENGINE_LABELS } from '../api.js'
+
+const optionalEngines = [
+  ['strata', 'strata', 'Niko1221/Strata'],
+  ['ninfer', 'ninfer-serve', 'Neroued/ninfer'],
+  ['tensorfold', 'tensorfold', 'ashhart/TensorFold'],
+]
 
 const LLAMA_INSTALL = {
   linux: `# Easiest: prebuilt binary via your package manager, or build with CUDA:
@@ -33,6 +39,8 @@ export default function Settings({ hardware, notify, palette, onPalette, theme, 
   const [llamaPath, setLlamaPath] = useState('')
   const [ikPath, setIkPath] = useState('')
   const [tabbyPath, setTabbyPath] = useState('')
+  const [localPaths, setLocalPaths] = useState({})
+  const [localModels, setLocalModels] = useState(null)
   const [vllmPath, setVllmPath] = useState('')
   const [checks, setChecks] = useState({})
   const [checking, setChecking] = useState(null)
@@ -129,6 +137,8 @@ export default function Settings({ hardware, notify, palette, onPalette, theme, 
       const updated = await api.saveSettings({
         ...(clearToken ? { hf_token: null } : token ? { hf_token: token } : {}),
         gguf_folders: folders.split('\n').map((f) => f.trim()).filter(Boolean),
+        ...Object.fromEntries(Object.entries(localPaths).map(([k, v]) => [k, v.trim() || null])),
+        ...(localModels === null ? {} : { local_model_paths: localModels.split('\n').map(s => s.trim()).filter(Boolean) }),
         llamacpp_path: llamaPath || null,
         ikllama_path: ikPath.trim() || null,
         tabbyapi_path: tabbyPath.trim() || null,
@@ -253,6 +263,29 @@ export default function Settings({ hardware, notify, palette, onPalette, theme, 
               placeholder="/path/to/venv/bin/vllm" style={{ width: '100%', maxWidth: 560 }} />
           </div>
 
+          <details>
+            <summary>Strata, NInfer and TensorFold</summary>
+            <div className="stack" style={{ marginTop: 14 }}>
+              <p>These servers accept connections on this computer only. Leave paths blank for automatic detection.</p>
+              {optionalEngines.map(([engine, binary, repo]) => {
+                const key = engine + '_path'
+                return <div key={engine}>
+                  <h3><a href={'https://github.com/' + repo} target="_blank" rel="noreferrer">{ENGINE_LABELS[engine]}</a></h3>
+                  <p className="small muted">{hardware?.engines?.[key] || 'Executable not found'}</p>
+                  <input aria-label={ENGINE_LABELS[engine] + ' location'} value={localPaths[key] ?? settings?.[key] ?? ''}
+                    placeholder={'/path/to/' + binary} style={{ width: '100%', maxWidth: 560 }}
+                    onChange={e => setLocalPaths({ ...localPaths, [key]: e.target.value })} />
+                </div>
+              })}
+              <label>Local models and profiles · one full path per line
+                <p className="small muted">Add a .ninfer file, a TensorFold folder containing config.json and safetensors, or a Strata JSON run config.
+                  Only add Strata configs you trust. They can run programs on this computer.</p>
+                <textarea rows={3} aria-label="Local models and profiles" style={{ width: '100%', maxWidth: 650 }}
+                  value={localModels ?? (settings?.local_model_paths ?? []).join('\n')}
+                  onChange={e => setLocalModels(e.target.value)} />
+              </label>
+            </div>
+          </details>
           <div>
             <h3>Allow local network access</h3>
             <p className="small muted" style={{ margin: '4px 0 8px' }}>

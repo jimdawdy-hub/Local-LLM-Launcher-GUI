@@ -80,12 +80,15 @@ const ENGINE_ROWS = [
   ['exllamav3', 'exllamav3', 'tabbyapi_path'],
   ['sglang', 'sglang', 'sglang'],
   ['tgi', 'tgi', 'tgi'],
+  ['strata', 'strata', 'strata_path'],
+  ['ninfer', 'ninfer', 'ninfer_path'],
+  ['tensorfold', 'tensorfold', 'tensorfold_path'],
 ]
 
 function versionLabel(versions, engine) {
   const info = versions?.[engine]
   if (!info) return ''
-  const latest = engine === 'ikllama' ? 'latest source' : 'latest release'
+  const latest = ['ikllama', 'ninfer'].includes(engine) ? 'latest source' : 'latest release'
   let label = info.installed || 'Version unknown'
   if (info.latest) label += ' (' + latest + ' ' + info.latest + ')'
   const tabby = versions.tabbyapi

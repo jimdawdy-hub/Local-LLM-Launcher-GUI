@@ -27,7 +27,7 @@ const BREADCRUMBS = {
   launch: 'Choose a model and check how much memory it needs',
   favorites: 'Saved launch settings',
   servers: 'Processes and launch history',
-  benchmarks: 'Recorded performance',
+  benchmarks: 'Measure and compare model speed',
   settings: 'Model folders and engine options',
 }
 
@@ -237,7 +237,7 @@ export default function App() {
           {tab === 'favorites' && <Favorites onLaunched={favoriteLaunched} onEdit={goLaunch} notify={notify} />}
           {tab === 'servers' && <Servers servers={servers} serverStatus={serverStatus} refresh={refreshServers}
             goLaunch={goLaunch} notify={notify} selectedServer={selectedServer} />}
-          {tab === 'benchmarks' && <Benchmarks />}
+          {tab === 'benchmarks' && <Benchmarks servers={servers} />}
           {tab === 'settings' && <Settings hardware={hardware} notify={notify} palette={palette} onPalette={setPalette}
             theme={theme} onTheme={setTheme} />}
         </div>

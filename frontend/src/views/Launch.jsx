@@ -8,6 +8,7 @@ function adviceEngine(mode) {
 
 function defaultEngineMode(model, hardware) {
   if (!model) return null
+  if (model.default_favorite && engineAvailable(model.default_favorite.engine_mode, hardware)) return model.default_favorite.engine_mode
   if (Object.hasOwn(ENGINE_LABELS, model.recommended_engine)) return model.recommended_engine
   if (model.format === 'gguf') return 'llamacpp'
   if (!hardware) return 'vllm-native'
@@ -27,6 +28,7 @@ function engineAvailable(mode, hardware) {
   if (mode === 'tgi') return hardware.engines.tgi
   if (mode === 'ikllama') return !!hardware.engines.ikllama_path
   if (mode === 'exllamav3') return !!hardware.engines.tabbyapi_path
+  if (['strata', 'ninfer', 'tensorfold'].includes(mode)) return !!hardware.engines[mode + '_path']
   return !!hardware.engines.llamacpp_path
 }
 
@@ -232,6 +234,7 @@ export default function Launch({ hardware, initialModel, notify, onLaunched, onM
   const [presets, setPresets] = useState([])
   const [activePreset, setActivePreset] = useState(null)
   const [checked, setChecked] = useState(null)
+  const [adjustment, setAdjustment] = useState(null)
   const [adviceError, setAdviceError] = useState(null)
   const [launching, setLaunching] = useState(false)
   const [previous, setPrevious] = useState(null)
@@ -282,14 +285,16 @@ export default function Launch({ hardware, initialModel, notify, onLaunched, onM
     if (!model || !engineMode) return
     let active = true
     const eng = adviceEngine(engineMode)
+    const preferred = model.default_favorite?.engine_mode === engineMode ? model.default_favorite : null
     const saved = pendingSettings.current?.repo_id === model.repo_id && pendingSettings.current?.engine_mode === engineMode
-      ? pendingSettings.current : null
+      ? pendingSettings.current : preferred
     configEdited.current = false
     setConfigLoading(true)
+    setAdjustment(null)
     setCatalog(null)
     setCatalogError('')
     setPresets([])
-    setActivePreset(null)
+    setActivePreset(saved && saved === preferred ? 'Model default' : null)
     setConfig(saved ? { ...saved.config } : {})
     api.catalog(eng, engineMode).then((result) => { if (active) setCatalog(result) })
       .catch((error) => { if (active) setCatalogError(error.message) })
@@ -330,6 +335,7 @@ export default function Launch({ hardware, initialModel, notify, onLaunched, onM
   const setFlag = useCallback((key, value) => {
     configEdited.current = true
     setActivePreset(null)
+    setAdjustment(change => key === change?.key || key === 'gguf_file' ? null : change)
     setConfig((c) => {
       const next = { ...c }
       if (key === "cpu_moe" && value) delete next.n_cpu_moe
@@ -349,6 +355,7 @@ export default function Launch({ hardware, initialModel, notify, onLaunched, onM
 
   const applyPreset = (p) => {
     configEdited.current = true
+    setAdjustment(null)
     setConfig({ ...p.config })
     setActivePreset(p.name)
   }
@@ -392,6 +399,12 @@ export default function Launch({ hardware, initialModel, notify, onLaunched, onM
   const ggufChoices = (model?.gguf_files ?? []).filter(file => !file.companion)
 
   const budget = advice?.budget
+  const suggestion = !checking && !configLoading && !engineMissing && advice.memory_suggestion
+  const canApply = suggestion && catalog?.flags.some(flag => flag.key === suggestion.key && flag.available !== false)
+  const applySuggestion = () => {
+    setFlag(suggestion.key, suggestion.value)
+    setAdjustment({ key: suggestion.key, context: suggestion.context, original: config[suggestion.key] })
+  }
   const budgetPct = budget?.available_gb > 0
     ? Math.round(((budget.needed_gb || 0) / budget.available_gb) * 100)
     : 0
@@ -414,13 +427,15 @@ export default function Launch({ hardware, initialModel, notify, onLaunched, onM
           {previous.config == null && <p className="small muted">This older launch has no saved settings.</p>}
         </div>}
         {previousError && <p className="small muted">Previous settings could not be loaded: {previousError}</p>}
+        {model?.default_favorite && activePreset === 'Model default' && <p role="status">Using “{model.default_favorite.name}” from Favorites.
+          {' '}Choose a preset below to try different settings, or clear the default in Favorites.</p>}
         <div className="grid2">
           <label className="stack" style={{ gap: 4 }}>
             <span className="small muted">Model</span>
             <select aria-label="Model" value={repoId} onChange={(e) => setRepoId(e.target.value)}>
               {models.map((m) => (
                 <option key={m.repo_id + m.path} value={m.repo_id}>
-                  {m.repo_id} ({m.size_gb} GB{m.quant ? `, ${m.quant}` : ''})
+                  {m.repo_id} ({m.format === 'strata' ? 'run config' : m.size_gb + ' GB'}{m.quant ? `, ${m.quant}` : ''})
                 </option>
               ))}
             </select>
@@ -485,6 +500,26 @@ export default function Launch({ hardware, initialModel, notify, onLaunched, onM
           <FitVerdict overall={advice.overall} />
           {warned && <p className="small">The estimate is over budget. Trying anyway may cause the server to crash.</p>}
         </>}
+        {adjustment ? (
+          <div className="row between small" role="status">
+            {adjustment.context ? 'Shorter context applied' : 'One chat at a time'}
+            <button className="btn btn-ghost sm" disabled={launching} onClick={() => setFlag(adjustment.key, adjustment.original)}>Undo</button>
+          </div>
+        ) : canApply && (
+          <div className="stack small" style={{ gap: 6 }}>
+            <strong>
+              {suggestion.context ? 'Context' : 'Simultaneous requests'}
+              {' · '}{suggestion.before?.toLocaleString() ?? 'Auto'} → {suggestion.value.toLocaleString()}
+              {suggestion.context && ' tokens'}
+            </strong>
+            <p>{suggestion.context ? 'Each chat will hold less text.' : 'Other chats will wait their turn.'}
+              {' '}Estimated memory {budget.needed_gb.toFixed(1)} → {suggestion.needed_gb.toFixed(1)} GB.
+              {suggestion.level === 'red' && ' This may still be too large.'}</p>
+            <button className="btn btn-ghost sm" disabled={launching} onClick={applySuggestion}>
+              {suggestion.context ? 'Apply shorter context' : 'Use one chat at a time'}
+            </button>
+          </div>
+        )}
         <button
           className={`launchbtn ${warned ? 'warned' : level === 'yellow' ? 'caution' : level === 'red' ? 'nogo' : ''}`}
           disabled={launching || configLoading || !catalog || (level === 'red' && !warned) || checking}

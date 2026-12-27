@@ -21,8 +21,9 @@ from .hardware import tabbyapi_python
 REPOS = {"llamacpp": "ggml-org/llama.cpp", "vllm": "vllm-project/vllm",
          "ikllama": "ikawrakow/ik_llama.cpp", "tabbyapi": "theroyallab/tabbyAPI",
          "exllamav3": "turboderp-org/exllamav3",
+         "strata": "Niko1221/Strata", "ninfer": "Neroued/ninfer", "tensorfold": "ashhart/TensorFold",
          "sglang": "sgl-project/sglang", "tgi": "huggingface/text-generation-inference"}
-_SOURCE_ONLY = {"ikllama", "tabbyapi"}
+_SOURCE_ONLY = {"ikllama", "tabbyapi", "ninfer"}
 _cache = {"at": 0.0, "latest": {}}
 _lock = threading.Lock()
 
@@ -130,14 +131,24 @@ def _latest_versions() -> dict[str, str | None]:
 
 
 def get_versions(llama_binary: str | None = None, vllm_binary: str | None = None, *,
-                 ik_binary: str | None = None, tabbyapi_path: str | None = None) -> dict:
+                 ik_binary: str | None = None, tabbyapi_path: str | None = None,
+                 local_paths: dict | None = None) -> dict:
     native_vllm = vllm_binary or shutil.which("vllm")
     latest = _latest_versions()
     tabby_python = tabbyapi_python(Path(tabbyapi_path)) if tabbyapi_path else None
     tabby_revision = None
     if tabbyapi_path and (Path(tabbyapi_path) / ".git").exists():
         tabby_revision = _run(["git", "-C", tabbyapi_path, "rev-parse", "--short=7", "HEAD"])
+    local = {}
+    for name in ("strata", "tensorfold", "ninfer"):
+        binary = (local_paths or {}).get(name)
+        installed = None
+        if binary and name != "ninfer":
+            match = re.search(r"\b\d+\.\d+\.\d+\b", _run([binary, "--version"]))
+            installed = match[0] if match else None
+        local[name] = {"installed": installed, "latest": latest.get(name)}
     return {
+        **local,
         "llamacpp": {"installed": _llama_version(llama_binary), "latest": latest.get("llamacpp")},
         "ikllama": {"installed": _llama_version(ik_binary), "latest": latest.get("ikllama")},
         "tabbyapi": {"installed": tabby_revision or None, "latest": latest.get("tabbyapi")},

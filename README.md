@@ -20,7 +20,8 @@
 A friendly, browser-based control panel for downloading and running large
 language models ("LLMs" — the AI models behind chatbots like ChatGPT, except
 running on **your own computer**) using **llama.cpp**, **ik_llama.cpp**, **vLLM**,
-**ExLlamaV3 via TabbyAPI**, **SGLang**, or **Hugging Face TGI**.
+**ExLlamaV3 via TabbyAPI**, **SGLang**, **Hugging Face TGI**, **Strata**,
+**NInfer** or **TensorFold**.
 Built for people who don't want to memorize cryptic command-line flags or spend
 an afternoon guessing why a model won't load.
 
@@ -31,6 +32,7 @@ Open **Help** from any page for a walkthrough or to troubleshoot a failed launch
 Closing Help returns you to your edits.
 
 [Launch preview](docs/images/launch.png) · [Help preview](docs/images/help.png) ·
+[Benchmark preview](docs/images/benchmarks.png) ·
 [Engine versions and model notes](docs/research/2026-12-27-launcher-update.md)
 
 ## What's new in 0.6.5
@@ -80,13 +82,25 @@ measured call. You can chat with a running model directly in the launcher.
      an archived inference server for Hugging Face models. Requires Docker and
      an NVIDIA GPU (Podman's Docker command wrapper also works). Pull its final image with
      `docker pull ghcr.io/huggingface/text-generation-inference:3.3.7`.
+   - **[Strata](https://github.com/Niko1221/Strata)** uses an existing local
+     JSON run config. Add only profiles you trust. They can name a program
+     to run. Use an offline profile without startup scripts or tool servers.
+   - **[NInfer](https://github.com/Neroued/ninfer)** uses `ninfer-serve` and
+     a converted `.ninfer` model. Check NInfer's hardware requirements first.
+   - **[TensorFold](https://github.com/ashhart/TensorFold)** uses a supported
+     local directory containing `config.json` and safetensors weights.
+
+   For the last three, expand **Settings → Strata, NInfer and TensorFold**.
+   Add one model or profile path per line. Enter the program path if automatic
+   detection misses it. These servers listen only on this computer. Use a
+   profile without a required API key for built-in chat and live benchmarks.
 
    Don't worry too much about choosing — the app detects what you have
    installed and tells you what's missing, with instructions, on the
   **Settings** page.
 
 Expand **Dashboard → Inference engines** to compare installed versions with
-stable releases. For ik_llama.cpp and TabbyAPI the launcher shows the latest
+stable releases. For ik_llama.cpp, NInfer and TabbyAPI the launcher shows the latest
 source revision (a short identifier for a particular code change). ExLlamaV3
 has its own version. The check leaves your installations alone.
 
@@ -185,16 +199,25 @@ repeated. Engine source updates stay available only from the computer itself.
    the llama.cpp cache, and folders you add in **Model folders**. Choose
    **Rescan** after copying weights. You can filter the list by name or search
    Hugging Face for a download. Keep all parts of a split GGUF together.
+   Where enough information is available, the download choices estimate
+   memory for one chat with an 8,192-token window. Check again after download.
 2. **Launch** lets you pick a model and a preset. Check the memory estimate
    and the advice for your hardware before you choose **Launch**. For a
    model that accepts images, try **Chat and model behavior → Text-only mode**
    in vLLM or recent SGLang if you only need text. Open **Memory and speed**
    to adjust how much memory the chat history uses. A warning count beside
    a closed group tells you which settings need a look.
+   If memory is tight, preview a shorter conversation or fewer simultaneous
+   chats. You can apply one change and undo it without losing other edits.
 3. **Servers** shows launcher-managed servers and recognized external
    processes. Open the running server's **Model chat** to send a message, or
    copy its endpoint for another client. Use **Stop Model** to stop a
    detected server owned by your account. Failed launches retain their logs.
+   After a successful load, choose **Save Launch Settings to Favorites** and
+   check **Use these settings next time for this model**. Launch will prefill
+   the form and recheck memory. To keep a manual copy, choose **Stop using
+   by default** in Favorites. API keys, network access and raw arguments
+   stay out of automatic defaults.
 4. **Dashboard** shows active inference engines. Expand **Inference engines**
    to see the other installed engines. Each GPU bar shows used and total
    memory in GiB. **Clear GPU** lists the model servers it can stop and asks
@@ -209,16 +232,59 @@ repeated. Engine source updates stay available only from the computer itself.
 6. **Model chat** on the dashboard shares the running server's conversation
    with **Servers** in the same browser tab. You can also start a separately
    installed Open WebUI from the dashboard.
-7. **Benchmarks** compares saved measurements. After a chat finishes, choose
-   **Benchmark** on that server's card in **Servers**. For llama.cpp and
-   ik_llama.cpp, the benchmark sums tokens and time across the server log.
-   For vLLM, it averages logged throughput intervals. **Benchmarks** and
-   **Favorites** each have an **Export** button for CSV or plain text.
+7. **Benchmarks** runs a speed test, charts repeated runs and compares
+   two models at the same depth. **Benchmarks** and **Favorites** export
+   saved records to CSV or plain text.
 8. **Settings → Appearance** offers six palettes in Day and Night modes.
    Choose Midnight navy, Paper, Matrix phosphor, Pastel lavender, Pastel
    apricot, or Plain blue. Your browser remembers both choices.
 9. **Help** explains model types, memory, flags, connecting another app and
    common errors. Search for a topic, then press Escape or choose Close.
+
+## Benchmark a model
+
+Choose an installed GGUF in **Benchmarks** and click **Run benchmark**.
+The launcher looks for [llama-bench](https://github.com/ggml-org/llama.cpp/tree/v1.2.0/tools/llama-bench)
+beside the selected `llama-server`, then on your executable search path.
+The llama.cpp source build in Settings includes both programs. Stop other
+servers first to free up memory and avoid distorting the measurements.
+
+| Test | What the bar measures in tokens per second |
+| --- | --- |
+| Prefill, pp512 | Reading 512 input tokens. This affects the wait for the first word of a reply. |
+| Decode, tg128 | Writing 128 output tokens one at a time. |
+| Combined, optional `-pg 512,128` | Reading and immediately replying, timed together by the engine. |
+
+Each bar shows the mean of five trials by default. Read each column against
+its own scale. Use **Compare with** to run two model files in sequence.
+Choose **Model vs model** to revisit saved runs at a shared depth.
+
+In **Workload and hardware settings**, separate values with commas.
+For example, depth `0,4096` and CPU threads `4,8` test four combinations
+per model. Depth (`-d`) counts tokens already in the conversation before
+the timed step. Leave a field blank for the engine default.
+
+| To compare | Controls |
+| --- | --- |
+| How much text is read at once | Batch `-b`, micro-batch `-ub` |
+| Which processor does the work | GPU layers `-ngl`, split mode `-sm`, expert layers on CPU `-ncmoe` |
+| Conversation memory | Flash Attention `-fa`, key and value cache types `-ctk`, `-ctv` |
+| CPU work and memory placement | Threads `-t`, NUMA `--numa` (how CPU sockets share memory) |
+
+The launcher runs one job at a time with up to 64 combinations. It starts a
+separate process for each model and NUMA mode. Cancellation or an unsupported
+setting ends the job and keeps completed results.
+
+**Running server → Chat** sends one fixed message to a launcher-managed
+server, with up to 128 output tokens. End-to-end speed includes the time
+spent reading the prompt. Separate reading and writing speeds appear when
+the server reports them. The server's context size is its capacity. Repeated
+requests may use cached work. In **Servers**, **Save log benchmark** captures
+the whole log for llama.cpp and ik_llama.cpp (tokens divided by time) or
+vLLM (average throughput intervals). Each method has its own chart filter.
+
+The [example chart](docs/images/benchmarks.png) uses tiny synthetic models
+to exercise the UI. Their speeds do not predict performance on a chat model.
 
 ## Advanced hardware controls
 

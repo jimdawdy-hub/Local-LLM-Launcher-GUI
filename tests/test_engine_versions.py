@@ -102,7 +102,8 @@ def test_engine_versions_endpoint_passes_detected_paths(monkeypatch):
 
     captured = {}
 
-    def get_versions(llama_binary, vllm_binary, *, ik_binary, tabbyapi_path):
+    def get_versions(llama_binary, vllm_binary, *, ik_binary, tabbyapi_path, local_paths):
+        assert set(local_paths) == {"strata", "ninfer", "tensorfold"}
         captured.update(llama=llama_binary, vllm=vllm_binary, ik=ik_binary, tabby=tabbyapi_path)
         return {"llamacpp": {"installed": "0.7.0", "latest": "0.7.0"}}
 

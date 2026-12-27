@@ -291,6 +291,27 @@ def scan_tabby_models(root: Path) -> List[LocalModel]:
     return models
 
 
+def selected_models(paths: List[str]) -> List[LocalModel]:
+    """Only explicit choices can supply a Strata profile, which can name a program."""
+    models = []
+    for name in dict.fromkeys(paths):
+        path = Path(name).expanduser().absolute()
+        if path.suffix.lower() == ".ninfer" and path.is_file():
+            engine = fmt = "ninfer"
+            size = _file_size(path) + sum(_file_size(part) for part in path.parent.glob(path.name + ".part-*"))
+        elif path.suffix.lower() == ".json" and path.is_file():
+            engine = fmt = "strata"
+            size = 0  # Profile size tells us nothing about the weights.
+        elif (path / "config.json").is_file() and (weights := list(path.glob("*.safetensors"))):
+            engine, fmt = "tensorfold", "safetensors"
+            size = sum(_file_size(w) for w in _loaded_weights(path, weights))
+        else:
+            continue
+        models.append(LocalModel(repo_id=f"{engine}/{path.name}", path=str(path), format=fmt,
+                                 size_bytes=size, source=engine))
+    return models
+
+
 def list_installed(extra_gguf_folders: Optional[List[str]] = None) -> List[LocalModel]:
     models = scan_hf_cache()
     seen_files = {Path(f["path"]).resolve() for model in models for f in model.gguf_files

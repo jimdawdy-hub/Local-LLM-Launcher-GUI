@@ -1,0 +1,8 @@
+{
+  "engine": "strata",
+  "flags": [
+    {"key": "port", "flag": "--port", "type": "int", "default": 8095, "min": 1, "max": 65535, "category": "api", "label": "Port", "help": "Apps on this computer use this number to reach Strata. The run config sets the model and how much text fits in a chat."},
+    {"key": "parallel", "flag": "--parallel", "type": "int", "default": null, "min": 1, "max": 1024, "category": "performance", "label": "Simultaneous chats", "help": "Leave blank to use your Strata settings. Try 1 for a single chat. More chats at once can use extra memory."},
+    {"key": "max_queue", "flag": "--max-queue", "type": "int", "default": null, "min": 0, "max": 4096, "category": "advanced", "label": "Waiting requests", "help": "Set how many requests can wait while Strata is busy. Use 0 to turn away extra requests immediately."}
+  ]
+}

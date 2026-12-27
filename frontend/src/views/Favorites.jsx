@@ -47,6 +47,15 @@ export default function Favorites({ onLaunched, onEdit, notify }) {
     }
   }
 
+  async function clearDefault(id) {
+    try {
+      await api.clearDefault(id)
+      setFavorites(current => current.map(f => f.id === id ? { ...f, default_for_model: false } : f))
+    } catch (err) {
+      notify(err.message, true)
+    }
+  }
+
   if (error) return <p role="alert">{error}</p>
   if (favorites === null) return <p className="muted">Loading favorites…</p>
   return (
@@ -60,6 +69,7 @@ export default function Favorites({ onLaunched, onEdit, notify }) {
             <div className="favorite-heading">
               <h2>{f.name}</h2>
               <p className="small muted">{f.repo_id} · {f.engine_mode}</p>
+              {f.default_for_model && <p>Model default · <button className="text-link" onClick={() => clearDefault(f.id)}>Stop using by default</button></p>}
             </div>
             <div className="row favorite-actions">
             <button className="btn btn-ghost sm" disabled={launching !== null || archiving !== null} onClick={() => onEdit(f)}>Edit</button>

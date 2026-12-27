@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from . import catalog
 from .discovery import encoder_weight_bytes
+from .engines import alternatives
 from .engines.llamacpp import pick_gguf_path, unsupported_server_options
 from .engines.mtp import _gguf, is_head
 from .engines.placement import parse_device_ids, validate
@@ -895,6 +896,18 @@ def advise(engine: str, model: Dict[str, Any], config: Dict[str, Any], hw: Dict[
     cfg = _merged_config(engine, config)
     rep = _Report()
 
+    if engine in alternatives.ENGINES:
+        note = {"strata": "Use a trusted Strata run config from Settings.",
+                "ninfer": "Use a .ninfer model and supported hardware such as an RTX 5090 or DGX Spark.",
+                "tensorfold": "Use a supported local folder with config.json and safetensors weights."}[engine]
+        expected = "safetensors" if engine == "tensorfold" else engine
+        compatible = model.get("format") == expected
+        overall = {"level": YELLOW if compatible else RED,
+                   "headline": "Memory use is unknown. Check the server log as it loads." if compatible else note,
+                   "details": [note, "Only apps on this computer can connect."] if compatible else []}
+        return {"overall": overall, "budget": {"fit_unknown": True, "pct": None}, "flags": {},
+                "engine": engine, "effective_config": cfg}
+
     if engine == "vllm":
         budget = _advise_vllm(model, cfg, hw, rep)
     elif engine in catalog.GGUF_ENGINES:
@@ -1050,6 +1063,9 @@ def presets(engine: str, model: Dict[str, Any], hw: Dict[str, Any]) -> List[Dict
     gpus = hw.get("gpus") or []
     out: List[Dict[str, Any]] = []
 
+    if engine in alternatives.ENGINES:
+        return [{"name": "Engine defaults", "config": catalog.defaults(engine),
+                 "description": "Start with the engine's own settings."}]
     if engine == "vllm":
         tp = max(len(gpus), 1)
         safe = {"tensor_parallel_size": tp, "gpu_memory_utilization": 0.85,

@@ -1,6 +1,7 @@
 """REST API for the GUI."""
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import threading
@@ -15,10 +16,11 @@ import psutil
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import __version__, advisor, benchmarks, catalog, cli_options, discovery, engine_versions, failures, hardware, runtime
+from . import __version__, advisor, bench_runner, benchmarks, catalog, cli_options, discovery, engine_versions, failures, hardware, runtime
 from .config import Settings
 from .downloads import DownloadManager, repo_files, search_hub
-from .engines import mtp, vllm_backends
+from .engines import alternatives, mtp, vllm_backends
+from .fit import add_download_estimates, memory_suggestion
 from .openwebui import OpenWebUIManager
 from .registry import ServerManager
 from .timing import CallTiming
@@ -31,6 +33,7 @@ updates = UpdateManager(settings)
 servers = ServerManager()
 downloads = DownloadManager()
 openwebui = OpenWebUIManager()
+benchmark_job = bench_runner.BenchmarkJob()
 
 _hw_cache: Dict[str, Any] = {"at": 0.0, "data": None}
 _hw_lock = threading.Lock()
@@ -38,12 +41,14 @@ _hw_lock = threading.Lock()
 
 def get_hardware(max_age: float = 5.0) -> Dict[str, Any]:
     now = time.time()
-    paths = tuple(settings.data.get(key) for key in
-                  ("llamacpp_path", "vllm_path", "ikllama_path", "tabbyapi_path"))
+    paths = tuple(settings.data.get(f"{name}_path") for name in
+                  ("llamacpp", "vllm", "ikllama", "tabbyapi", *alternatives.ENGINES))
     with _hw_lock:
         if _hw_cache.get("paths") != paths or _hw_cache["data"] is None or now - _hw_cache["at"] > max_age:
-            llama, vllm, ik, tabby = paths
+            llama, vllm, ik, tabby, *local = paths
             other = {key: value for key, value in (("ikllama_hint", ik), ("tabbyapi_hint", tabby)) if value}
+            if any(local):
+                other["local_paths"] = dict(zip(alternatives.ENGINES, local))
             hw = hardware.detect_hardware(llamacpp_hint=llama, vllm_hint=vllm, **other)
             _hw_cache["data"] = hw.to_dict()
             _hw_cache["at"] = now
@@ -55,6 +60,12 @@ def installed_models() -> List[Dict[str, Any]]:
     models = discovery.list_installed(settings.data.get("gguf_folders") or [])
     if tabby := hardware.find_tabbyapi(settings.data.get("tabbyapi_path")):
         models.extend(discovery.scan_tabby_models(Path(tabby) / "models"))
+    seen = {m.repo_id for m in models}
+    for model in discovery.selected_models(settings.data.get("local_model_paths") or []):
+        if model.repo_id in seen:
+            model.repo_id = model.path
+        seen.add(model.repo_id)
+        models.append(model)
     return [m.to_dict() for m in models]
 
 
@@ -67,6 +78,8 @@ def find_model(repo_id: str) -> Dict[str, Any]:
 
 def recommended_engine(model: Dict[str, Any], hw: Dict[str, Any]) -> str:
     engines = hw["engines"]
+    if model.get("source") in alternatives.ENGINES:
+        return model["source"]
     if model["format"] == "gguf":
         if engines.get("ikllama_path") and (not engines.get("llamacpp_path") or
                 any("IQ4_KS" in str(item.get("filename", "")).upper() for item in model.get("gguf_files", []))):
@@ -97,10 +110,12 @@ def api_hardware():
 @router.get("/engine-versions")
 def api_engine_versions():
     hw = get_hardware()
+    paths = {name: hw["engines"].get(f"{name}_path") for name in alternatives.ENGINES}
     return engine_versions.get_versions(hw["engines"].get("llamacpp_path"),
                                         settings.data.get("vllm_path"),
                                         ik_binary=hw["engines"].get("ikllama_path"),
-                                        tabbyapi_path=hw["engines"].get("tabbyapi_path"))
+                                        tabbyapi_path=hw["engines"].get("tabbyapi_path"),
+                                        local_paths=paths)
 
 
 @router.get("/about")
@@ -129,6 +144,10 @@ def api_get_settings():
 
 
 class SettingsUpdate(BaseModel):
+    local_model_paths: List[str] = Field(default_factory=list)
+    strata_path: Optional[str] = None
+    ninfer_path: Optional[str] = None
+    tensorfold_path: Optional[str] = None
     hf_token: Optional[str] = None
     gguf_folders: List[str] = Field(default_factory=list)
     llamacpp_path: Optional[str] = None
@@ -161,11 +180,18 @@ def api_put_settings(body: SettingsUpdate):
 def api_models(include_fit: bool = True):
     hw = get_hardware()
     out = []
+    defaults = {f["repo_id"]: f for f in settings.data["favorites"] if f.get("default_for_model")}
     rank = {"green": 0, "yellow": 1, "red": 2}
     for m in installed_models():
         engine = recommended_engine(m, hw)
         m["recommended_engine"] = engine
         if not include_fit:
+            favorite = defaults.get(m["repo_id"])
+            if favorite:
+                config, error = catalog.safe_launch_config(favorite["engine_mode"], favorite["config"])
+                if not error and (not config.get("gguf_file") or any(
+                        f["filename"] == config["gguf_file"] for f in m.get("gguf_files", []))):
+                    m["default_favorite"] = {**favorite, "config": config}
             out.append(m)
             continue
         adv_engine = "vllm" if engine.startswith("vllm") else engine
@@ -197,9 +223,17 @@ def api_models_search(q: str):
 @router.get("/models/repo/{repo_id:path}")
 def api_repo_detail(repo_id: str):
     try:
-        return repo_files(repo_id, token=settings.data.get("hf_token"))
+        repo = repo_files(repo_id, token=settings.data.get("hf_token"))
     except Exception:
         raise HTTPException(502, "Could not load repository details — check the name and try again.")
+    try:
+        hw = get_hardware()
+        mode = recommended_engine({**repo, "format": "gguf" if repo["is_gguf"] else "safetensors"}, hw)
+        add_download_estimates(repo, vllm_backends.server_hardware(mode, hw), mode)
+    except Exception:
+        # A missing hardware reading must never prevent a download.
+        logging.getLogger(__name__).warning("Could not estimate memory before download.")
+    return repo
 
 
 class DownloadRequest(BaseModel):
@@ -286,6 +320,7 @@ def api_advise(body: AdviseRequest):
             if report["overall"]["level"] == "green":
                 report["overall"]["level"] = "yellow"
             report["overall"]["details"].extend(w["message"] for w in warnings.values())
+        report["memory_suggestion"] = memory_suggestion(report, model, body.config, hw)
         return report
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -317,7 +352,7 @@ def api_launch(body: LaunchRequest):
     if body.engine_mode in ("sglang", "tgi") and settings.data.get("hf_token") and not config.get("hf_token"):
         config["hf_token"] = settings.data["hf_token"]
     explicit_host = str(config.get("host") or "").strip()
-    lan = settings.data.get("lan_access") and body.engine_mode != "exllamav3"
+    lan = settings.data.get("lan_access") and body.engine_mode not in ("exllamav3", *alternatives.ENGINES)
     config["host"] = explicit_host or ("0.0.0.0" if lan else "127.0.0.1")
     hw = get_hardware()
     if body.engine_mode == "llamacpp" and not hw["engines"].get("llamacpp_path"):
@@ -344,6 +379,16 @@ def api_launch(body: LaunchRequest):
 
 class FavoriteRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+    default_for_model: bool = False
+
+
+@router.delete("/favorites/{favorite_id}/default")
+def api_clear_default(favorite_id: str):
+    try:
+        settings.clear_default(favorite_id)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(500, "Could not clear the default. Check settings permissions.") from exc
+    return {"ok": True}
 
 
 @router.get("/favorites")
@@ -396,6 +441,12 @@ def api_save_favorite(server_id: str, body: FavoriteRequest):
     favorite = {"id": uuid.uuid4().hex[:12], "name": name, "engine_mode": srv.engine,
                 "repo_id": srv.model_label, "config": dict(srv.config),
                 "created_at": datetime.now(timezone.utc).isoformat()}
+    if body.default_for_model:
+        if srv.load_status != "successful" and not (srv.is_running() and srv.health()):
+            raise HTTPException(400, "Wait for a successful load before making these settings the default.")
+        if srv.config.get("trust_remote_code") or srv.config.get("extra_args"):
+            raise HTTPException(400, "Keep setups with custom code or extra arguments as manual favorites.")
+        favorite["default_for_model"] = True
     try:
         settings.append_record("favorites", favorite)
     except (OSError, ValueError):
@@ -428,6 +479,55 @@ def api_benchmarks():
     return {"benchmarks": settings.data["benchmarks"]}
 
 
+def _bench_binary():
+    return bench_runner.find_bench(hardware.find_llamacpp(settings.data.get("llamacpp_path")))
+
+
+@router.get("/benchmarks/job")
+async def api_benchmark_job():
+    binary = await asyncio.to_thread(_bench_binary)
+    return {**benchmark_job.status, "binary": binary}
+
+
+@router.post("/benchmarks/job/{job_id}/cancel")
+async def api_cancel_benchmark(job_id: str):
+    return benchmark_job.cancel(job_id)
+
+
+@router.post("/benchmarks/run")
+async def api_run_benchmark(body: bench_runner.Sweep):
+    binary = await asyncio.to_thread(_bench_binary)
+    if not binary:
+        raise HTTPException(400, "Install llama-bench next to llama-server or on PATH.")
+    try:
+        options, count = body.options()
+        models = await asyncio.to_thread(installed_models)
+        paths = []
+        for target in body.models:
+            model = next((m for m in models if m["repo_id"] == target.repo_id), None)
+            if not model:
+                raise HTTPException(404, "Select an installed model.")
+            paths.append(bench_runner.gguf_path(model, target.gguf_file))
+        return benchmark_job.start(bench_runner.native_runs(binary, body, paths, options), count, settings)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/servers/{server_id}/benchmark/run")
+async def api_run_server_benchmark(server_id: str):
+    srv = servers.get(server_id)
+    if not srv:
+        raise HTTPException(404, "Choose a launcher-managed server.")
+    if not srv.is_running():
+        raise HTTPException(400, "Start this server before benchmarking.")
+    try:
+        return benchmark_job.start(bench_runner.server_run(srv), 1, settings)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.post("/servers/{server_id}/benchmark")
 def api_benchmark(server_id: str):
     srv = servers.get(server_id)
@@ -442,7 +542,7 @@ def api_benchmark(server_id: str):
         raise HTTPException(400, "The server log is not available yet.")
     if not (metrics["prefill_samples"] or metrics["generation_samples"]):
         raise HTTPException(400, "No supported timing measurements in this log yet. Run a test chat, then try Benchmark again.")
-    record = {"id": uuid.uuid4().hex[:12], "server_id": server_id,
+    record = {"id": uuid.uuid4().hex[:12], "server_id": server_id, "source": "server-log",
               "repo_id": srv.model_label, "engine_mode": srv.engine,
               "config": srv.config, "config_note": srv.config_save_error,
               "created_at": datetime.now(timezone.utc).isoformat(), "metrics": metrics}
@@ -599,7 +699,7 @@ def api_chat(server_id: str, body: ChatRequest):
         engine = srv.engine
         endpoint = f"http://127.0.0.1:{srv.port}/v1"
         headers = srv.auth_headers()
-        if engine != "exllamav3" and not (body.stream and engine in ("llamacpp", "ikllama")):
+        if engine not in ("exllamav3", *alternatives.ENGINES) and not (body.stream and engine in ("llamacpp", "ikllama")):
             payload["model"] = srv.model_label
     else:
         _, engine, base = _external_target(server_id)
@@ -611,8 +711,8 @@ def api_chat(server_id: str, body: ChatRequest):
         from .chat import stream_reply
         return stream_reply(endpoint, headers, payload, engine, server_id)
     try:
-        if not srv and engine != "exllamav3":
-            models = httpx.get(f"{endpoint}/models", timeout=5, trust_env=False)
+        if engine in alternatives.ENGINES or (not srv and engine != "exllamav3"):
+            models = httpx.get(f"{endpoint}/models", headers=headers, timeout=5, trust_env=False)
             models.raise_for_status()
             payload["model"] = models.json()["data"][0]["id"]
         r = httpx.post(f"{endpoint}/chat/completions", json=payload, headers=headers,

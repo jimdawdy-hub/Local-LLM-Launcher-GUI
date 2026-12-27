@@ -13,7 +13,7 @@ from importlib import resources
 from typing import Any, Dict
 
 GGUF_ENGINES = ("llamacpp", "ikllama")
-ENGINES = ("vllm", *GGUF_ENGINES, "sglang", "tgi", "exllamav3")
+ENGINES = ("vllm", *GGUF_ENGINES, "sglang", "tgi", "exllamav3", "strata", "ninfer", "tensorfold")
 
 _IK_UNSUPPORTED = {"cache_reuse", "cuda_allreduce", "no_mmproj", "slots", "lazy_mode",
                    "n_cpu_ffn", "no_chat_input_special", "spec_draft_n_max", "spec_draft_n_min",

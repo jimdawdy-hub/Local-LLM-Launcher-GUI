@@ -40,6 +40,7 @@ def test_success_builds_checked_sha_and_activates_only_after_validation(tmp_path
     manager.thread.join(2)
     assert manager.status()['state'] == 'complete'
     assert any(SHA in argv and 'fetch' in argv for argv in calls)
+    assert any('--target' in argv and 'llama-server' in argv and 'llama-bench' in argv for argv in calls)
     assert calls[-1][-1] == '--version'
     assert settings.data['llamacpp_path'].endswith('/build/bin/llama-server')
     assert Path(settings.data['llamacpp_path']).is_file()

@@ -218,7 +218,7 @@ class UpdateManager:
                     options.append('-DCMAKE_CUDA_ARCHITECTURES=' + ';'.join(archs))
                 self._run(['cmake', '-S', '.', '-B', 'build', *options], source, env)
                 self._run(['cmake', '--build', 'build', '--config', 'Release', '--target',
-                           'llama-server', '--parallel', str(check['jobs'])], source, env)
+                           'llama-server', 'llama-bench', '--parallel', str(check['jobs'])], source, env)
                 binary = source / 'build/bin/llama-server'
             else:
                 venv = build / 'venv'

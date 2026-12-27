@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .engines import exllamav3, llamacpp, mtp, sglang, tgi, vllm_backends, vllm_docker, vllm_native
+from .engines import alternatives, exllamav3, llamacpp, mtp, sglang, tgi, vllm_backends, vllm_docker, vllm_native
 from .engines.base import LocalServer
 from .engines.credentials import scrub_legacy_log, secret_values
 from . import catalog
@@ -112,7 +112,10 @@ class ServerManager:
 
     def build_spec(self, engine_mode: str, model: Dict[str, Any], config: Dict[str, Any],
                    llamacpp_binary: Optional[str] = None, vllm_binary: Optional[str] = None,
-                   *, ikllama_binary: Optional[str] = None, tabbyapi_path: Optional[str] = None) -> Dict[str, Any]:
+                   *, ikllama_binary: Optional[str] = None, tabbyapi_path: Optional[str] = None,
+                   local_binary: Optional[str] = None) -> Dict[str, Any]:
+        if engine_mode in alternatives.ENGINES:
+            return alternatives.build(engine_mode, model, config, local_binary)
         if engine_mode == "vllm-native":
             return vllm_native.build(model, config, binary=vllm_binary or "vllm")
         if engine_mode == "vllm-docker":
@@ -166,6 +169,9 @@ class ServerManager:
                 spec = self.build_spec(engine_mode, model, config, ikllama_binary=ikllama_binary)
             elif engine_mode == "exllamav3":
                 spec = self.build_spec(engine_mode, model, config, tabbyapi_path=tabbyapi_path)
+            elif engine_mode in alternatives.ENGINES:
+                binary = (hardware or {}).get("engines", {}).get(f"{engine_mode}_path")
+                spec = self.build_spec(engine_mode, model, config, local_binary=binary)
             else:
                 spec = self.build_spec(engine_mode, model, config, llamacpp_binary, vllm_binary)
             srv = LocalServer(
