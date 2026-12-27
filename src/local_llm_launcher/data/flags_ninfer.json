@@ -1,0 +1,10 @@
+{
+  "engine": "ninfer",
+  "flags": [
+    {"key": "context_length", "flag": "--max-context", "type": "int", "default": 8192, "min": 1, "max": 4294967295, "category": "essential", "label": "Context tokens", "help": "Limit the total text in each chat, including the reply. Tokens are pieces of words. Start with 8,192 and lower it if memory runs out."},
+    {"key": "port", "flag": "--port", "type": "int", "default": 8080, "min": 1, "max": 65535, "category": "api", "label": "Port", "help": "Apps on this computer use this number to reach NInfer. Check Servers for the address after launch."},
+    {"key": "parallel", "flag": "--max-concurrency", "type": "int", "default": 1, "min": 1, "max": 4294967295, "category": "performance", "label": "Simultaneous chats", "help": "Start with 1 for a single chat. Raise this to answer several requests at once. NInfer checks that they fit in memory at startup."},
+    {"key": "enable_prefix_caching", "flag": "--prefix-reuse", "negative_flag": "--no-prefix-reuse", "type": "bool", "default": true, "category": "performance", "label": "Reuse repeated text", "help": "Speed up follow-up questions by remembering the start of a chat. Turn this off to time how fast NInfer reads a prompt from scratch."},
+    {"key": "enable_multimodal", "flag": "--vision", "type": "bool", "default": false, "category": "advanced", "label": "Load vision support", "help": "Turn on image input if your .ninfer file includes vision. Leave it off for text chats to save memory."}
+  ]
+}

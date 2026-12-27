@@ -1,6 +1,6 @@
 {
-  "version": "c9643ae",
-  "url": "https://github.com/ikawrakow/ik_llama.cpp/blob/c9643ae/docs/parameters.md",
+  "version": "fa3ca5b",
+  "url": "https://github.com/ikawrakow/ik_llama.cpp/blob/fa3ca5b/docs/parameters.md",
   "options": [
     {"flag":"--adaptive-decay","aliases":["--adaptive-decay"],"argument":""},
     {"flag":"--adaptive-target","aliases":["--adaptive-target"],"argument":""},
@@ -145,6 +145,7 @@
     {"flag":"--lookup-cache-dynamic","aliases":["-lcd","--lookup-cache-dynamic"],"argument":"FNAME"},
     {"flag":"--lookup-cache-static","aliases":["-lcs","--lookup-cache-static"],"argument":"FNAME"},
     {"flag":"--lora","aliases":["--lora"],"argument":"FNAME"},
+    {"flag":"--lora-alias","aliases":["--lora-alias"],"argument":"NAME=ID[:SCALE][,...]"},
     {"flag":"--lora-init-without-apply","aliases":["--lora-init-without-apply"],"argument":""},
     {"flag":"--lora-scaled","aliases":["--lora-scaled"],"argument":"FNAME S"},
     {"flag":"--main-gpu","aliases":["-mg","--main-gpu"],"argument":"i"},
@@ -170,6 +171,7 @@
     {"flag":"--moe-cache-cpu-share","aliases":["--moe-cache-cpu-share"],"argument":"N"},
     {"flag":"--moe-cache-mib","aliases":["--moe-cache-mib"],"argument":"N"},
     {"flag":"--moe-cache-policy","aliases":["--moe-cache-policy"],"argument":"NAME"},
+    {"flag":"--mtmd-flash-attn","aliases":["-mtmd-fa","--mtmd-flash-attn"],"argument":"(auto|on|off|0|1)"},
     {"flag":"--mtmd-kq-type","aliases":["--mtmd-kq-type"],"argument":"TYPE"},
     {"flag":"--mtp-requantize-output-tensor","aliases":["-mtprot","--mtp-requantize-output-tensor"],"argument":"type"},
     {"flag":"--multiline-input","aliases":["-mli","--multiline-input"],"argument":""},

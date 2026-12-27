@@ -103,6 +103,8 @@ function DetectedServer({ server, notify, refresh }) {
 function ServerCard({ server, refresh, notify, selected }) {
   const [openLogs, setOpenLogs] = useState(selected || !server.running)
   const [naming, setNaming] = useState(false)
+  const [remember, setRemember] = useState(false)
+  const loaded = server.healthy || server.load_status === 'successful'
   const [name, setName] = useState('')
   const [saving, setSaving] = useState(false)
   const [benchmarking, setBenchmarking] = useState(false)
@@ -117,7 +119,8 @@ function ServerCard({ server, refresh, notify, selected }) {
     if (!name.trim() || saving) return
     setSaving(true)
     try {
-      await api.saveFavorite(server.id, name.trim())
+      await api.saveFavorite(server.id, name.trim(), remember && loaded)
+      setRemember(false)
       notify(`Saved “${name.trim()}” to Favorites.`)
       setNaming(false)
       setName('')
@@ -193,9 +196,10 @@ function ServerCard({ server, refresh, notify, selected }) {
             disabled={server.config == null || !!server.config_save_error} aria-expanded={naming}>
             Save Launch Settings to Favorites
           </button>
-          <button className="btn btn-ghost sm" onClick={benchmark} disabled={benchmarking}>
-            {benchmarking ? 'Reading log…' : 'Benchmark'}
-          </button>
+          {['llamacpp', 'ikllama', 'vllm', 'vllm-native', 'vllm-docker'].includes(server.engine) &&
+            <button className="btn btn-ghost sm" onClick={benchmark} disabled={benchmarking}>
+              {benchmarking ? 'Reading log…' : 'Save log benchmark'}
+            </button>}
         </div>
 
         {naming && (
@@ -203,6 +207,9 @@ function ServerCard({ server, refresh, notify, selected }) {
             <label htmlFor={`favorite-${server.id}`}>Settings name</label>
             <input id={`favorite-${server.id}`} value={name} onChange={e => setName(e.target.value)}
               placeholder="Qwen3.8 Unsloth Best" maxLength={120} required autoFocus disabled={saving} />
+            {loaded && !server.config?.trust_remote_code && !server.config?.extra_args &&
+              <label><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+                {' '}Use these settings next time for this model</label>}
             <button className="btn btn-primary sm" disabled={saving || !name.trim()}>{saving ? 'Saving…' : 'Save favorite'}</button>
             <button type="button" className="btn btn-ghost sm" onClick={() => setNaming(false)} disabled={saving}>Cancel</button>
           </form>

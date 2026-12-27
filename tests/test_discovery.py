@@ -61,6 +61,23 @@ def test_scan_hf_cache_gguf_repo(tmp_path):
     assert quants == {"Q4_K_M", "Q8_0"}
 
 
+def test_gguf_helpers_are_not_standalone_models(tmp_path):
+    helpers = {"dspark-deepseek.gguf": 8, "Eagle3-Q4.gguf": 4, "dflash-model.gguf": 3,
+               "mmproj-F16.gguf": 12, "mtp-gemma4.gguf": 2}
+    hub = tmp_path / "hub"
+    folder = make_hf_model(hub, "org", "gguf", helpers)
+    assert not discovery.scan_hf_cache(hub)
+    assert not discovery.scan_gguf_folder(folder)
+    # An ordinary model with embedded MTP weights can contain MTP in the middle of its name.
+    main = folder / "Qwen3.8-27B-NVFP4-MTP-MID-HIGH.gguf"
+    main.write_bytes(b"GGUF")
+    [local] = discovery.scan_gguf_folder(folder)
+    assert local.path == str(main)
+    [cached] = discovery.scan_hf_cache(hub)
+    choices = [f["filename"] for f in cached.gguf_files if not f.get("companion")]
+    assert choices == [main.name]
+
+
 def test_scan_hf_cache_skips_datasets_and_junk(tmp_path):
     hub = tmp_path / "hub"
     (hub / "datasets--nguha--legalbench").mkdir(parents=True)

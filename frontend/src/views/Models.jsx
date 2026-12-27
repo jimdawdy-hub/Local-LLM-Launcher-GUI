@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, gb } from '../api.js'
+import { api, gb, ENGINE_LABELS } from '../api.js'
 import { StatusBadge } from '../components.jsx'
 
 function InstalledCard({ model, goLaunch }) {
@@ -14,7 +14,7 @@ function InstalledCard({ model, goLaunch }) {
         <div className="meta small muted">
           <span>{model.format === 'gguf' ? 'GGUF' : model.format}</span>
           {model.quant && <span>{model.quant}</span>}
-          <span>{model.size_gb} GB</span>
+          {model.format === 'strata' ? <span>Run config</span> : <span>{model.size_gb} GB</span>}
           <span>{cached ? 'Hugging Face cache' : 'Local folder'}</span>
         </div>
         {!cached && <code className="local-path" title={model.path}>{model.path}</code>}
@@ -67,6 +67,21 @@ function SearchResult({ r, onPick, busy }) {
   )
 }
 
+function DownloadFit({ fit }) {
+  if (!fit) return <p className="small muted">Memory fit unknown</p>
+  const [label, color] = {
+    green: ['Likely fits', 'var(--go)'],
+    yellow: ['Tight fit', 'var(--caution)'],
+    red: ['May run out of memory', 'var(--nogo)'],
+  }[fit.level]
+  return (
+    <p className="small">
+      <strong style={{ color }}>{label}</strong>
+      {' · '}~{fit.needed_gb.toFixed(1)} GB to run
+    </p>
+  )
+}
+
 function PickFileModal({ repo, onClose, onStart }) {
   const modalRef = useRef(null)
 
@@ -85,33 +100,46 @@ function PickFileModal({ repo, onClose, onStart }) {
   }, [repo, onClose])
 
   if (!repo) return null
+  const estimate = repo.memory_estimate
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" ref={modalRef} role="dialog" aria-modal="true"
         aria-label={`Download options for ${repo.repo_id}`}
         onClick={(e) => e.stopPropagation()}>
-        <h2>{repo.repo_id}</h2>
+        <h2 style={{ overflowWrap: 'anywhere' }}>{repo.repo_id}</h2>
+        {estimate && (
+          <p style={{ marginTop: 8 }}>
+            Estimated for one chat with {estimate.context.toLocaleString()} tokens in {ENGINE_LABELS[estimate.engine]}.
+            {' '}Budget ~{estimate.available_gb.toFixed(1)} GB ({estimate.basis}).
+            {' '}Actual use can vary. Check again on Launch.
+          </p>
+        )}
         {repo.is_gguf ? (
           <>
             <p className="small muted" style={{ margin: '8px 0 12px' }}>
-              GGUF models come in several compression levels (quantizations). Pick one file —
-              Q4_K_M is the usual sweet spot between quality and size.
+              Pick one main file. Q4_K_M usually balances quality and size.
+              Drafts and image projectors are optional files that need a matching model.
             </p>
             <table className="plain">
               <tbody>
                 {repo.gguf_files.map((f) => (
                   <tr key={f.filename}>
-                    <td className="mono small">
-                      {f.filename}
+                    <td className="small" style={{ overflowWrap: 'anywhere' }}>
+                      <div className="mono small">{f.filename}</div>
+                      {!f.companion && <DownloadFit fit={f.fit} />}
+                      {f.companion && <div className="muted">{f.companion} · requires the main model</div>}
                       {f.parts > 1 && (
                         <div className="muted">
                           {f.missing_parts?.length
-                            ? `${f.parts}-part set; ${f.missing_parts.length} part(s) missing on Hugging Face`
-                            : `${f.parts}-part set; all parts download together`}
+                            ? `${f.parts}-part set · ${f.missing_parts.length} missing on Hugging Face`
+                            : `${f.parts}-part set · all parts download together`}
                         </div>
                       )}
                     </td>
-                    <td className="mono small muted">{f.size_gb} GB{f.parts > 1 ? ' total' : ''}</td>
+                    <td className="mono small muted">
+                      {!f.size_bytes || f.size_unknown || f.missing_parts?.length
+                        ? 'Size unknown' : f.size_gb + ' GB' + (f.parts > 1 ? ' total' : '')}
+                    </td>
                     <td style={{ textAlign: 'right' }}>
                       <button className="btn btn-primary sm" disabled={f.missing_parts?.length > 0}
                         onClick={() => onStart(repo.repo_id, f.filename)}>
@@ -125,11 +153,11 @@ function PickFileModal({ repo, onClose, onStart }) {
           </>
         ) : (
           <>
-            <p className="small muted" style={{ margin: '8px 0 12px' }}>
-              This downloads the full model ({gb(repo.safetensors_total_bytes)} GB) for use with vLLM.
-            </p>
+            <div style={{ margin: '8px 0 12px' }}>
+              <DownloadFit fit={repo.fit} />
+            </div>
             <button className="btn btn-primary" onClick={() => onStart(repo.repo_id, null)}>
-              Download {gb(repo.safetensors_total_bytes)} GB
+              Download full model{repo.safetensors_total_bytes > 0 && ' · ' + gb(repo.safetensors_total_bytes) + ' GB of weights'}
             </button>
           </>
         )}

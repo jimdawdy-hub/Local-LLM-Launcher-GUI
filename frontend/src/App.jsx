@@ -9,6 +9,7 @@ import Servers from './views/Servers.jsx'
 import Settings from './views/Settings.jsx'
 import Favorites from './views/Favorites.jsx'
 import Benchmarks from './views/Benchmarks.jsx'
+import Help from './Help.jsx'
 
 const TABS = [
   { id: 'dashboard', label: 'Dashboard' },
@@ -23,10 +24,10 @@ const TABS = [
 const BREADCRUMBS = {
   dashboard: '',
   models: 'Local files and downloads',
-  launch: 'Configure an inference server',
+  launch: 'Choose a model and check how much memory it needs',
   favorites: 'Saved launch settings',
   servers: 'Processes and launch history',
-  benchmarks: 'Recorded performance',
+  benchmarks: 'Measure and compare model speed',
   settings: 'Model folders and engine options',
 }
 
@@ -51,6 +52,11 @@ export default function App() {
     return Object.hasOwn(PALETTES, stored) ? stored : 'navy'
   })
   const exitDialog = useRef(null)
+  const helpDialog = useRef(null)
+  const showHelp = () => {
+    helpDialog.current.showModal()
+    helpDialog.current.querySelector('input').focus()
+  }
   const [exitBusy, setExitBusy] = useState(false)
   const [exitError, setExitError] = useState(null)
   const [exited, setExited] = useState(false)
@@ -198,6 +204,7 @@ export default function App() {
               {t.id === 'servers' && running > 0 && <span className="nav-count">{running}</span>}
             </button>
           ))}
+          <button aria-haspopup="dialog" onClick={showHelp}>Help</button>
         </nav>
         <div className="masthead-tools">
           <ThemeToggle theme={theme} onToggle={toggleTheme} />
@@ -213,7 +220,7 @@ export default function App() {
         <TopBar title={TABS.find(t => t.id === tab)?.label} breadcrumb={BREADCRUMBS[tab]}>
           <button className="topbar-btn topbar-btn-ghost" onClick={refresh} disabled={refreshing}
             aria-busy={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
-          <button className="topbar-btn topbar-btn-primary" onClick={() => goLaunch(null)}>Launch a model</button>
+          {tab !== 'launch' && <button className="topbar-btn topbar-btn-primary" onClick={() => goLaunch(null)}>Launch a model</button>}
         </TopBar>
 
         <div className="content">
@@ -224,17 +231,19 @@ export default function App() {
           {tab === 'models' && <Models goLaunch={goLaunch} notify={notify} openSettings={() => setTab('settings')} />}
           {tab === 'launch' && (
             <Launch key={launchKey} hardware={hardware} initialModel={launchModel} notify={notify}
+              onModels={() => setTab('models')} onHelp={showHelp}
               onLaunched={() => { refreshServers(); setTab('servers') }} />
           )}
           {tab === 'favorites' && <Favorites onLaunched={favoriteLaunched} onEdit={goLaunch} notify={notify} />}
           {tab === 'servers' && <Servers servers={servers} serverStatus={serverStatus} refresh={refreshServers}
             goLaunch={goLaunch} notify={notify} selectedServer={selectedServer} />}
-          {tab === 'benchmarks' && <Benchmarks />}
+          {tab === 'benchmarks' && <Benchmarks servers={servers} />}
           {tab === 'settings' && <Settings hardware={hardware} notify={notify} palette={palette} onPalette={setPalette}
             theme={theme} onTheme={setTheme} />}
         </div>
       </main>
 
+      <Help dialog={helpDialog} />
       <dialog className="exit-dialog" ref={exitDialog} aria-labelledby="exit-title"
         onCancel={event => { if (exitBusy) event.preventDefault() }}>
         <h2 id="exit-title">Exit launcher?</h2>

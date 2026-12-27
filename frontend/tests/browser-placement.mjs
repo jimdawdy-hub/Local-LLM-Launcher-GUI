@@ -47,11 +47,11 @@ try {
     [...document.querySelectorAll('nav button')].find(b=>b.textContent.endsWith('Launch')).click();
     await wait(700);
     check(document.body.innerText.split('NUMA nodes')[1]?.split('numactl')[0].includes(': 2.'), 'Two-node topology missing');
-    const advanced = document.querySelector('details');
-    if (advanced) advanced.open = true;
+    [...document.querySelectorAll('.flag-group summary')]
+      .find(s => s.textContent.startsWith('GPU and CPU placement')).click();
     const set = (label, value) => {
       const el = document.querySelector('[aria-label="'+label+'"]');
-      check(el, 'Missing '+label);
+      check(el?.checkVisibility(), 'Missing or hidden '+label);
       const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto,'value').set.call(el,value);
       el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));
@@ -63,13 +63,16 @@ try {
     set(label('numa'),'distribute');
     set(label('n_cpu_moe'),'26');
     document.querySelector('[aria-label="'+label('numactl_interleave')+'"]').click();
-    await wait(600);
+    const validDeadline = Date.now() + 5000;
+    while ((submitted?.config.tensor_split !== '40,40,40' || document.querySelector('.launchbtn').disabled) &&
+           Date.now() < validDeadline) await wait(30);
     check(submitted.config.device==='CUDA0,CUDA1,CUDA2', 'Device selection lost');
     check(submitted.config.tensor_split==='40,40,40', 'Ratios lost');
     check(submitted.config.numa==='distribute' && submitted.config.n_cpu_moe===26 && submitted.config.numactl_interleave===true, 'Advanced values lost');
     check(!document.querySelector('.launchbtn').disabled, 'Valid advice cannot launch');
     set(label('tensor_split'),'40,40');
-    await wait(600);
+    const errorDeadline = Date.now() + 5000;
+    while (!document.querySelector('[role="alert"]') && Date.now() < errorDeadline) await wait(30);
     check(document.querySelector('[role="alert"]')?.textContent.includes('one GPU split proportion'), 'Validation error hidden');
     check(document.querySelector('.launchbtn').disabled, 'Invalid config permits launch');
     check(launches===0,'Engine launch attempted');

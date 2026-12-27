@@ -14,16 +14,21 @@ _DECLARATION = re.compile(r"^ {0,12}(?=--?[A-Za-z0-9])")
 _ALIAS_SEPARATOR = re.compile(r"^(?: [^,\s]+)?(?:,\s*| \| )(?=--?[A-Za-z0-9])")
 _MANAGED = {"-h", "--help", "--usage", "--version", "-m", "--model", "--host",
             "--port", "--config", "--uds", "--api-key", "--api-key-file",
-            "--hf-token", "--hf-token-file", "--list-devices", "--completion-bash"}
+            "--hf-token", "--hf-token-file", "--list-devices", "--completion-bash",
+            "--admin-api-key", "--ssl-keyfile-password", "--watermark-config",
+            "--hicache-storage-backend-extra-config", "--unified-cache-external-linker-config"}
 _EXPLICIT = {"--agent", "--ui-agent", "--ui-mcp-proxy", "--cors-proxy", "--connect",
              "--connect-code", "--rpc", "--enable-unsafe-tools", "--allow-unauthenticated-tools",
-             "--media-allow-private-urls", "--ui-mcp-proxy-allow-private-urls", "--ssl-key-file"}
+             "--media-allow-private-urls", "--ui-mcp-proxy-allow-private-urls", "--ssl-key-file",
+             "--service-sock", "--allow-private-media-hosts", "--enable-custom-logit-processor",
+             "--sidecar", "--sidecar-args", "--tool-server", "--ssl-keyfile", "--custom-weight-loader",
+             "--allow-local-media-files", "--trust-request-chat-template", "--trust-mm-content-hashes"}
 
 
 def parse_help(output: str) -> list[dict]:
     options = {}
     for line in output.splitlines():
-        if not _DECLARATION.match(line):
+        if not _DECLARATION.match(line) or "the argument has been removed" in line:
             continue
         remaining = line.lstrip()
         names = []
@@ -75,7 +80,7 @@ def installed_options(engine: str, binary: str | None) -> list[dict]:
     return _probe(engine, path, stamp)
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=None)
 def reference(engine: str) -> dict:
     path = resources.files("local_llm_launcher.data") / f"cli_{engine}.json"
     if path.is_file():

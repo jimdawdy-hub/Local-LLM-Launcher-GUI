@@ -150,6 +150,14 @@ def _hub(monkeypatch, sizes):
         model_info=lambda *a, **k: SimpleNamespace(siblings=siblings, gated=False, sha="rev")))
 
 
+def test_gguf_downloads_label_companions_and_list_the_main_model_first(monkeypatch):
+    _hub(monkeypatch, {"model.gguf": 9000, "subdir/DSpark-model.gguf": 28, "mmproj-F16.gguf": 40})
+    model, draft, vision = downloads.repo_files("org/model")["gguf_files"]
+    assert model["filename"] == "model.gguf"
+    assert draft["companion"] == "DSpark draft"
+    assert vision["companion"] == "Image projector"
+
+
 def test_repo_files_lists_each_split_set_once_with_its_total_size(monkeypatch):
     _hub(monkeypatch, {"q/m-Q4-00001-of-00002.gguf": 10, "q/m-Q4-00002-of-00002.gguf": 20,
                        "m-Q8.gguf": 25, "m-Q2-00001-of-00002.gguf": 5})

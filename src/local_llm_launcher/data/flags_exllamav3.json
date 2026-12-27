@@ -1,11 +1,13 @@
 {
   "engine": "exllamav3",
   "flags": [
-    {"key": "port", "flag": "--port", "type": "int", "default": 5000, "min": 1, "max": 65535, "category": "api", "label": "Port", "help": "The loopback port for the OpenAI-compatible API."},
-    {"key": "max_seq_len", "flag": "--max-seq-len", "type": "int", "default": null, "min": -1, "category": "essential", "label": "Context tokens", "help": "Maximum sequence length. Use -1 to follow the model."},
-    {"key": "cache_size", "flag": "--cache-size", "type": "int", "default": null, "min": 256, "step": 256, "category": "performance", "label": "Cache tokens", "help": "Must be a multiple of 256 and at least as large as the context."},
-    {"key": "cache_mode", "flag": "--cache-mode", "type": "string", "default": null, "category": "performance", "label": "Cache precision", "help": "Use FP16, Q4, Q6, Q8, or bit widths for K,V such as 8,4."},
-    {"key": "tensor_parallel", "flag": "--tensor-parallel", "type": "choice", "choices": [null, "true", "false"], "default": null, "category": "performance", "label": "Tensor parallel", "help": "Enable parallel compute across the visible GPUs."},
-    {"key": "tensor_parallel_backend", "flag": "--tensor-parallel-backend", "type": "choice", "choices": [null, "native", "nccl"], "default": null, "category": "performance", "label": "Tensor parallel backend", "help": "TabbyAPI recommends native for PCIe and NCCL for NVLink."}
+    {"key": "port", "flag": "--port", "type": "int", "default": 5000, "min": 1, "max": 65535, "category": "api", "label": "Port", "help": "Apps on this computer use this port to reach TabbyAPI. Check Servers for the address. Other computers can't connect to this launch."},
+    {"key": "max_seq_len", "flag": "--max-seq-len", "type": "int", "default": null, "min": -1, "category": "essential", "label": "Context tokens", "help": "Set how much text fits in one chat, including the reply, in tokens (pieces of words). Use -1 for the model's limit or a smaller window to save memory."},
+    {"key": "cache_size", "flag": "--cache-size", "type": "int", "default": null, "min": 256, "step": 256, "category": "performance", "label": "Cache tokens", "help": "Reserve space for chat history. Use a multiple of 256 at least as large as Context tokens. For a 4,096-token chat, start with 4,096."},
+    {"key": "cache_mode", "flag": "--cache-mode", "type": "string", "default": null, "category": "performance", "label": "Cache precision", "help": "FP16 keeps full detail. Q8, Q6 and Q4 use less memory but can reduce accuracy. To set the two parts of chat memory separately, enter 2 to 8 bits each, such as 8,4."},
+    {"key": "tensor_parallel", "flag": "--tensor-parallel", "type": "choice", "choices": [null, "true", "false"], "default": null, "category": "performance", "label": "Tensor parallel", "help": "Choose true to split calculations across several GPUs. This can speed up replies if the cards exchange data fast enough. Leave on automatic for one GPU."},
+    {"key": "tensor_parallel_backend", "flag": "--tensor-parallel-backend", "type": "choice", "choices": [null, "native", "nccl"], "default": null, "category": "performance", "label": "Tensor parallel backend", "help": "Choose how GPUs share work. Try native for ordinary graphics card slots (PCIe) or nccl for cards linked by NVLink."},
+    {"key": "sparse_kv_sysmem_layers", "flag": "--sparse-kv-sysmem-layers", "label": "Sparse chat memory in system RAM", "type": "int", "default": null, "min": 0, "category": "advanced", "advanced": true, "help": "For Qwen4 or DeepSeek V4, move this many sparse attention layers' chat data off the GPU. Start small. Older TabbyAPI versions may lack this option."},
+    {"key": "served_model_name", "flag": "--served-model-name", "label": "Model name shown to apps", "type": "string", "default": null, "category": "api", "help": "Give apps a short name to request, such as my-chat. Leave blank to use the model folder name."}
   ]
 }

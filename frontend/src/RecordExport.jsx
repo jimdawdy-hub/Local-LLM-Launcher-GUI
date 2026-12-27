@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 const columns = {
   favorites: ['name', 'repo_id', 'engine_mode', 'created_at', 'id'],
-  benchmarks: ['repo_id', 'engine_mode', 'created_at', 'id', 'server_id', 'config_note'],
+  benchmarks: ['repo_id', 'engine_mode', 'source', 'created_at', 'id', 'server_id', 'config_note'],
 }
 
 function cell(value) {
@@ -15,7 +15,7 @@ function cell(value) {
 
 function csv(records, kind) {
   const fields = columns[kind].map(key => ({ key, title: key }))
-  for (const group of ['metrics', 'config']) {
+  for (const group of ['workload', 'metrics', 'config']) {
     const keys = new Set(records.flatMap(record => Object.keys(record[group] ?? {})))
     for (const key of [...keys].sort()) fields.push({ key, group, title: `${group}.${key}` })
   }
@@ -29,7 +29,7 @@ function csv(records, kind) {
 function plainText(records, kind) {
   const title = kind === 'favorites' ? 'Favorite' : 'Benchmark'
   const labels = { name: 'Name', repo_id: 'Model', engine_mode: 'Engine', created_at: 'Saved',
-    id: 'ID', server_id: 'Server ID', config_note: 'Settings note' }
+    id: 'ID', server_id: 'Server ID', config_note: 'Settings note', source: 'Source' }
   function display(value) {
     if (value == null) return 'Unavailable'
     return typeof value === 'object' ? JSON.stringify(value) : String(value).replaceAll('\n', '\n    ')
@@ -39,7 +39,8 @@ function plainText(records, kind) {
     for (const key of columns[kind]) {
       if (record[key] != null) lines.push(`${labels[key]} = ${display(record[key])}`)
     }
-    for (const [key, heading] of [['metrics', 'Measurements'], ['config', 'Launch settings']]) {
+    for (const [key, heading] of [['workload', 'Workload'], ['metrics', 'Measurements'], ['config', 'Launch settings']]) {
+      if (key === 'workload' && !record.workload) continue
       if (key === 'metrics' && kind === 'favorites') continue
       lines.push(heading)
       const entries = Object.entries(record[key] ?? {})

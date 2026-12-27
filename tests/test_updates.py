@@ -40,6 +40,7 @@ def test_success_builds_checked_sha_and_activates_only_after_validation(tmp_path
     manager.thread.join(2)
     assert manager.status()['state'] == 'complete'
     assert any(SHA in argv and 'fetch' in argv for argv in calls)
+    assert any('--target' in argv and 'llama-server' in argv and 'llama-bench' in argv for argv in calls)
     assert calls[-1][-1] == '--version'
     assert settings.data['llamacpp_path'].endswith('/build/bin/llama-server')
     assert Path(settings.data['llamacpp_path']).is_file()
@@ -132,6 +133,16 @@ def test_managed_vllm_hardware_and_api_wiring(tmp_path, monkeypatch):
     monkeypatch.setattr(api.servers, 'launch', launch)
     api.api_launch(api.LaunchRequest(engine_mode='vllm-native', repo_id='test/model'))
     assert received['vllm_binary'] == str(binary)
+
+
+@pytest.mark.parametrize("minor, supported", [(10, False), (11, True), (14, True), (15, False)])
+def test_vllm_source_python_versions(tmp_path, monkeypatch, minor, supported):
+    manager = UpdateManager(Settings(tmp_path))
+    monkeypatch.setattr('local_llm_launcher.updates.platform.system', lambda: 'Linux')
+    monkeypatch.setattr('local_llm_launcher.updates.sys.version_info', (3, minor))
+    monkeypatch.setattr(manager, '_capture', lambda argv: '12.4')
+    reasons, _, _ = manager._requirements('vllm')
+    assert any('need Python' in reason for reason in reasons) is not supported
 
 
 def test_preflight_reports_toolchain_gpu_and_disk_problems(tmp_path, monkeypatch):

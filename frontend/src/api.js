@@ -8,7 +8,8 @@ async function request(path, options = {}) {
     let detail = `Request failed (${res.status})`
     try {
       const body = await res.json()
-      if (body?.detail) detail = body.detail
+      if (Array.isArray(body?.detail)) detail = body.detail.map(e => e.loc.slice(1).join(' ') + ' · ' + e.msg).join('. ')
+      else if (body?.detail) detail = body.detail
     } catch { /* keep fallback */ }
     throw new Error(detail)
   }
@@ -40,9 +41,14 @@ export const api = {
   favorites: () => request('/api/favorites'),
   archiveFavorite: (id) => request(`/api/favorites/${id}`, { method: 'DELETE' }),
   previousLaunch: (repoId) => request(`/api/previous-launch?repo_id=${encodeURIComponent(repoId)}`),
-  saveFavorite: (id, name) => request(`/api/servers/${id}/favorites`, { method: 'POST', body: JSON.stringify({ name }) }),
+  saveFavorite: (id, name, remember) => request(`/api/servers/${id}/favorites`, { method: 'POST', body: JSON.stringify({ name, default_for_model: remember }) }),
+  clearDefault: id => request(`/api/favorites/${id}/default`, { method: 'DELETE' }),
   launchFavorite: (id) => request(`/api/favorites/${id}/launch`, { method: 'POST' }),
   benchmarks: () => request('/api/benchmarks'),
+  benchmarkJob: () => request('/api/benchmarks/job', { cache: 'no-store' }),
+  runBenchmark: body => request('/api/benchmarks/run', { method: 'POST', body: JSON.stringify(body) }),
+  testServer: id => request(`/api/servers/${id}/benchmark/run`, { method: 'POST' }),
+  cancelBenchmark: id => request(`/api/benchmarks/job/${id}/cancel`, { method: 'POST' }),
   benchmark: (id) => request(`/api/servers/${id}/benchmark`, { method: 'POST' }),
   serverLogs: (id, n = 200) => request(`/api/servers/${id}/logs?n=${n}`),
   lastTiming: () => request('/api/timing/last', { cache: 'no-store' }),
@@ -73,6 +79,9 @@ export const ENGINE_LABELS = {
   llamacpp: 'llama.cpp',
   ikllama: 'ik_llama.cpp',
   exllamav3: 'ExLlamaV3 (TabbyAPI)',
+  strata: 'Strata',
+  ninfer: 'NInfer',
+  tensorfold: 'TensorFold',
   sglang: 'SGLang',
   tgi: 'Hugging Face TGI',
 }

@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .engines import alternatives
+
 import psutil
 from .cli_options import library_env
 
@@ -47,6 +49,9 @@ class EngineAvailability:
     tgi: bool = False
     ikllama_path: Optional[str] = None
     tabbyapi_path: Optional[str] = None
+    strata_path: Optional[str] = None
+    ninfer_path: Optional[str] = None
+    tensorfold_path: Optional[str] = None
 
 
 @dataclass
@@ -282,7 +287,8 @@ def find_tabbyapi(path: Optional[str] = None) -> Optional[str]:
 
 
 def detect_hardware(llamacpp_hint: Optional[str] = None, vllm_hint: Optional[str] = None,
-                    ikllama_hint: Optional[str] = None, tabbyapi_hint: Optional[str] = None) -> Hardware:
+                    ikllama_hint: Optional[str] = None, tabbyapi_hint: Optional[str] = None,
+                    local_paths: Optional[Dict[str, str]] = None) -> Hardware:
     """Detect everything. Must never raise — degrade gracefully on any failure."""
     notes: List[str] = []
     try:
@@ -312,6 +318,8 @@ def detect_hardware(llamacpp_hint: Optional[str] = None, vllm_hint: Optional[str
         tgi=_tgi_available(),
         ikllama_path=find_ikllama(ikllama_hint),
         tabbyapi_path=find_tabbyapi(tabbyapi_hint),
+        **{f"{engine}_path": alternatives.find(engine, (local_paths or {}).get(engine))
+           for engine in alternatives.ENGINES},
     )
     if apple and (engines.vllm_native or engines.vllm_docker):
         notes.append("vLLM has no Apple Silicon GPU support — llama.cpp is recommended here.")
@@ -368,7 +376,11 @@ def _llama_output(binary: str, option: str) -> str:
     env['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
     try:
         out = subprocess.run([binary, option], capture_output=True, text=True, timeout=8, env=env)
-        return out.stdout + '\n' + out.stderr if out.returncode == 0 else ''
+        output = out.stdout + '\n' + out.stderr
+        # ik_llama.cpp prints the complete help registry with exit code 1.
+        if option == '--help' and out.returncode == 1 and '--model' in output and '--port' in output:
+            return output
+        return output if out.returncode == 0 else ''
     except (OSError, UnicodeError, subprocess.SubprocessError):
         return ''
 
@@ -378,7 +390,7 @@ def _llama_capabilities_cached(binary: str, mtime: int) -> Dict[str, Any]:
     result = {'load_mode': False, 'mtp': None, 'build': None, 'server_options': {}}
     if output := _llama_output(binary, '--help'):
         result['load_mode'] = bool(re.search(r'(?<![\w-])--load-mode(?=\s|=|$)', output))
-        for key in ('system_prompt', 'system_prompt_file', 'color'):
+        for key in ('system_prompt', 'system_prompt_file', 'color', 'no_chat_input_special'):
             flag = '--' + key.replace('_', '-')
             result['server_options'][key] = bool(re.search(r'(?<![\w-])' + re.escape(flag) + r'(?=\s|=|$)', output))
         result['mtp'] = bool(re.search(r'(?<![\w-])--spec-type\s+\S*(?<![\w-])draft-mtp(?![\w-])', output))

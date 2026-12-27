@@ -1,6 +1,7 @@
 """Validation shared by advice and command builders; native memory policy wrapper."""
 import math
 import re
+import shlex
 from .. import hardware
 from ..catalog import GGUF_ENGINES
 
@@ -43,8 +44,17 @@ def validate(engine, config, numa=None):
             raise ValueError('Memory interleaving requires Linux and numactl installed on PATH.')
     if engine.startswith('vllm') or engine in ('sglang', 'tgi'):
         normalize_device_ids(config.get('device_ids'))
+    if engine.startswith('vllm') and config.get('enable_auto_tool_choice') and not config.get('tool_call_parser'):
+        # A plugin can supply a parser outside the built-in choices.
+        extra = shlex.split(str(config.get('extra_args') or ''))
+        if not any(arg.partition('=')[0] == '--tool-call-parser' for arg in extra):
+            raise ValueError("Choose a Tool-calling format in Chat and model behavior before letting the model choose tools.")
+    if engine == 'sglang' and config.get('enable_multimodal') and config.get('disable_multimodal'):
+        raise ValueError('Turn off forced multimodal processing before selecting text-only mode.')
     if engine not in GGUF_ENGINES:
         return
+    if engine == 'llamacpp' and config.get('no_chat_input_special') and config.get('jinja') is False:
+        raise ValueError("Turn on the model's chat template to treat pasted control tokens as text.")
     mode = config.get('split_mode') or 'layer'
     if engine == 'ikllama':
         if mode not in ('layer', 'graph', 'none'):
@@ -89,7 +99,8 @@ def validate(engine, config, numa=None):
         raise ValueError('NUMA mode must be distribute, isolate, numactl, or unset.')
     if config.get('lazy_mode') not in (None, 'auto', 'on', 'off'):
         raise ValueError('Lazy mode must be auto, on, off, or unset.')
-    if config.get('color') not in (None, 'auto', 'on', 'off'):
+    if config.get('color') not in (None, 'auto', 'on', 'off') and not (
+            engine == 'ikllama' and isinstance(config['color'], bool)):
         raise ValueError('Console color mode must be auto, on, off, or unset.')
     if config.get('reasoning') not in (None, 'auto', 'on', 'off'):
         raise ValueError('Reasoning mode must be auto, on, off, or unset.')

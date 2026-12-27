@@ -62,8 +62,9 @@ def create_app(extra_allowed_hosts: Iterable[str] = (), *, on_exit: Callable[[],
         if (pending_changes or any(s["running"] for s in api.servers.list())
                 or api.openwebui.status()["running"]
                 or any(d["status"] == "running" for d in api.downloads.list())
+                or api.benchmark_job.status["state"] in ("running", "stopping")
                 or api.updates.status()["state"] == "running"):
-            raise HTTPException(409, "Stop launcher-managed servers and Open WebUI, and let downloads or builds finish before exiting.")
+            raise HTTPException(409, "Stop launcher-managed servers and Open WebUI, and let downloads, builds or benchmarks finish before exiting.")
         exiting = True
         background.add_task(on_exit)
         return {"exiting": True}

@@ -48,13 +48,17 @@ try {
     const draft = () => document.querySelector('[aria-label="MTP words drafted ahead"]');
     const mtpToggle = document.querySelector('[aria-label="Use MTP (multi-token prediction)"]');
     check(mtpToggle, 'MTP switch missing');
+    mtpToggle.closest('details').querySelector('summary').click();
+    check(mtpToggle.checkVisibility(), 'MTP switch hidden');
     check(!draft(), 'Words-ahead box shows while MTP is off');
     mtpToggle.click();
     await wait(600);
     check(draft(), 'Words-ahead box missing with MTP on');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(draft(), '2');
     draft().dispatchEvent(new Event('input',{bubbles:true}));
-    await wait(700);
+    const deadline = Date.now() + 5000;
+    while ((submitted?.config.mtp_draft_max !== 2 || document.querySelector('.launchbtn').disabled) &&
+           Date.now() < deadline) await wait(30);
     check(submitted.config.use_mtp === true && submitted.config.mtp_draft_max === 2, 'Advice lacks the words-ahead count: ' + JSON.stringify(submitted.config));
     document.querySelector('.launchbtn').click();
     await wait(400);

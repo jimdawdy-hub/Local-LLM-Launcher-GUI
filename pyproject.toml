@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "local-llm-launcher-gui"
 version = "0.6.5"
-description = "A friendly GUI for running local LLMs with vLLM, llama.cpp, SGLang, or TGI, with hardware-aware guidance for every flag."
+description = "Download, configure, run and benchmark local language models with memory estimates and plain-language guidance."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -21,7 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
-sglang = ["sglang==0.5.22"]
+sglang = ["sglang==1.0.1"]
 
 [project.scripts]
 local-llm-launcher = "local_llm_launcher.__main__:main"

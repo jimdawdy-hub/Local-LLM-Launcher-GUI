@@ -1,0 +1,20 @@
+.bench-runner { padding: 20px; font-size: 15px; }
+.bench-runner, .bench-runner fieldset, .bench-runner details[open] { display: grid; gap: 14px; min-width: 0; }
+.bench-runner fieldset { border: 0; margin: 0; padding: 0; }
+.bench-runner h2 { margin-right: auto; font-size: 20px; }
+.bench-runner .btn { font-size: 15px; min-height: 38px; }
+.benchmark-table details summary { font-size: 14px; }
+.bench-runner :is(label, summary) { font-weight: 600; }
+.bench-runner summary { color: var(--accent); cursor: pointer; }
+.bench-runner details[open] summary { margin-bottom: 12px; }
+.bench-runner details[open] > :not(summary) { margin-bottom: 12px; }
+.bench-runner :is(p, span) { color: var(--ink-2); font-weight: 400; }
+.bench-runner [role="alert"] { color: var(--nogo); overflow-wrap: anywhere; white-space: pre-wrap; }
+.bench-runner [type="checkbox"], .favorite-form [type="checkbox"] { accent-color: var(--accent-button); width: 18px; height: 18px; vertical-align: middle; }
+.bench-runner label:not(.row) { display: grid; gap: 5px; min-width: 0; }
+.bench-runner :is(input, select) { min-width: 0; max-width: 100%; }
+.bench-choices, .bench-parameters { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(220px,100%),1fr)); }
+.bench-parameters label { grid-template-rows: auto auto 1fr; }
+@media (min-width: 950px) {
+  .bench-choices { grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(155px,0.55fr); }
+}

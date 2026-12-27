@@ -11,7 +11,7 @@
       "min": 1024,
       "max": 65535,
       "category": "essential",
-      "help": "The network port the server listens on. Apps connect to http://localhost:PORT/v1. Default is 30000 (different from vLLM's 8000 and llama.cpp's 8080)."
+      "help": "Apps use this number to reach the server. If it's busy, the launcher picks the next free port. Check Servers for the address."
     },
     {
       "key": "context_length",
@@ -21,9 +21,9 @@
       "default": null,
       "min": 512,
       "max": 262144,
-      "step": 1024,
+      "step": 512,
       "category": "essential",
-      "help": "How much text (in tokens — roughly 3/4 of a word each) the model can keep in mind at once. Leave empty to use the model's built-in limit. Bigger needs more GPU memory."
+      "help": "This is how much text fits at once, including chat history and the reply, in tokens (pieces of words). Leave blank for the model's limit or lower it to save GPU memory."
     },
     {
       "key": "mem_fraction_static",
@@ -35,7 +35,7 @@
       "max": 0.98,
       "step": 0.01,
       "category": "essential",
-      "help": "The fraction of each GPU's memory SGLang is allowed to claim for model weights and KV cache. Higher fits bigger models but can fail to start if your desktop is also using the GPU. 0.88 is the safe default."
+      "help": "At 0.88, SGLang sets aside 88% of each GPU's memory for the model and chat history. If other apps use that space, lower it so the server can start."
     },
     {
       "key": "tensor_parallel_size",
@@ -46,7 +46,7 @@
       "min": 1,
       "max": 8,
       "category": "essential",
-      "help": "Splits the model across this many GPUs (called tensor parallelism). Use all your GPUs for big models. Must divide evenly into your GPU count."
+      "help": "Use 1 for a single GPU. If the model is too big, split the work across more cards, often 2 or 4. The model must divide evenly across the cards you select."
     },
     {
       "key": "trust_remote_code",
@@ -55,7 +55,7 @@
       "type": "bool",
       "default": false,
       "category": "essential",
-      "help": "Some newer models ship their own Python code that must run for the model to work. Only enable for models from sources you trust — it executes that code on your machine."
+      "help": "Only turn this on if the model requires it and you trust its publisher. It lets the publisher's code run on your computer with your permissions."
     },
     {
       "key": "dtype",
@@ -66,7 +66,7 @@
       "choices": ["auto", "half", "float16", "bfloat16", "float", "float32"],
       "category": "advanced",
       "advanced": true,
-      "help": "The number format used for calculations. 'auto' picks the right one for your model and GPU — leave it alone unless you know why you're changing it."
+      "help": "Leave on auto to let SGLang choose the number format for calculations. Change it only if your GPU or model needs a specific format."
     },
     {
       "key": "quantization",
@@ -74,10 +74,10 @@
       "label": "Quantization override",
       "type": "choice",
       "default": null,
-      "choices": [null, "awq", "fp8", "gptq", "gptq_marlin", "awq_marlin", "bitsandbytes", "gguf", "w8a8_int8", "w8a8_fp8", "compressed-tensors"],
+      "choices": [null, "awq", "fp8", "mxfp8", "gptq", "gptq_marlin", "awq_marlin", "bitsandbytes", "gguf", "w8a8_int8", "w8a8_fp8", "compressed-tensors", "modelopt", "modelopt_fp8", "modelopt_fp4", "modelopt_mixed", "mxfp4", "petit_nvfp4"],
       "category": "advanced",
       "advanced": true,
-      "help": "Forces a specific compression format instead of letting SGLang read it from the model files. Almost always leave this empty — SGLang auto-detects, and a wrong value makes the launch fail."
+      "help": "Leave blank so SGLang reads how the model files are compressed. Only choose a format if the model's instructions call for it. A mismatch can stop startup."
     },
     {
       "key": "kv_cache_dtype",
@@ -87,7 +87,7 @@
       "default": "auto",
       "choices": ["auto", "fp8_e5m2", "fp8_e4m3", "bf16", "bfloat16"],
       "category": "performance",
-      "help": "Compresses the KV cache (the GPU memory that holds the conversation so far). 'fp8_e4m3' roughly halves that memory with little quality loss — a great trick when a model barely fits."
+      "help": "If a long chat won't fit, try fp8_e4m3. It uses about half the memory of a 16-bit chat history but can reduce accuracy. It leaves the model files unchanged."
     },
     {
       "key": "chunked_prefill_size",
@@ -98,7 +98,7 @@
       "min": -1,
       "max": 65536,
       "category": "performance",
-      "help": "Processes long prompts in chunks of this many tokens. Smaller chunks use less peak memory. Set to -1 to disable chunking. Leave empty for automatic."
+      "help": "Read long prompts in chunks of this many tokens. Smaller chunks need less memory. Leave blank to let SGLang choose or set -1 to read the whole prompt at once."
     },
     {
       "key": "max_running_requests",
@@ -109,7 +109,7 @@
       "min": 1,
       "max": 512,
       "category": "performance",
-      "help": "How many chat requests the server handles at the same time. If it's just you, leave it empty for automatic. Higher values reserve more GPU memory."
+      "help": "Limit how many requests SGLang works on at once. Leave blank for automatic. Lower the limit if several active chats use too much GPU memory."
     },
     {
       "key": "schedule_policy",
@@ -117,10 +117,10 @@
       "label": "Request scheduling order",
       "type": "choice",
       "default": "fcfs",
-      "choices": ["fcfs", "lpm", "random", "dfs-weight", "lof"],
+      "choices": ["fcfs", "lpm", "shortest-prefill-first", "hrrn", "random", "dfs-weight", "lof"],
       "category": "advanced",
       "advanced": true,
-      "help": "How the server decides which request to process next. 'fcfs' (first come, first served) is the fair default. 'lpm' (longest prefix match) is smart when many requests share the same system prompt — SGLang's RadixAttention reuses cached prefixes."
+      "help": "Use fcfs to answer requests in arrival order. Try lpm when many chats start with the same text. It favors requests that can reuse the most work."
     },
     {
       "key": "reasoning_parser",
@@ -128,9 +128,9 @@
       "label": "Thinking-model format",
       "type": "choice",
       "default": null,
-      "choices": [null, "auto", "qwen3", "qwen3-thinking", "deepseek-r1", "deepseek-v3", "deepseek-v4", "glm45", "gpt-oss", "kimi", "kimi_k2", "kimi_k3", "step3", "gemma4", "mimo"],
+      "choices": [null, "auto", "qwen3", "qwen3-thinking", "qwen4", "deepseek-r1", "deepseek-v3", "deepseek-v4", "deepseek-v41", "glm45", "gpt-oss", "kimi", "kimi_k2", "kimi_k3", "step3", "step5", "gemma4", "inkling", "ergo", "mimo"],
       "category": "essential",
-      "help": "For 'thinking' models (ones that reason step-by-step before answering): tells the server how to separate the thinking from the final answer. Pick the one matching your model family, or leave empty for normal models."
+      "help": "Some models write out their thinking before the answer. Choose the model's format to keep the two separate. A wrong choice can stop startup. Leave blank for ordinary chat."
     },
     {
       "key": "tool_call_parser",
@@ -138,10 +138,10 @@
       "label": "Tool-calling format",
       "type": "choice",
       "default": null,
-      "choices": [null, "auto", "llama3", "mistral", "qwen", "qwen25", "qwen3_coder", "deepseekv3", "deepseekv31", "deepseekv4", "glm", "glm45", "pythonic", "step3", "gemma4", "hermes"],
+      "choices": [null, "auto", "llama3", "mistral", "qwen", "qwen3_coder", "qwen4", "deepseekv3", "deepseekv31", "deepseekv4", "deepseekv41", "glm", "glm47", "pythonic", "step3", "step5", "gemma4", "hermes", "inkling", "inkling2", "ergo", "kimi_k3"],
       "category": "advanced",
       "advanced": true,
-      "help": "Lets the model call functions/tools in apps that support it. Pick the parser matching your model family. Leave empty if you just want chat."
+      "help": "If your app lets the model use tools like a calculator, choose the model's format so the app can read those requests. Leave blank for plain chat."
     },
     {
       "key": "attention_backend",
@@ -152,7 +152,7 @@
       "choices": [null, "flashinfer", "triton", "torch_native", "flex_attention", "fa3", "fa4"],
       "category": "advanced",
       "advanced": true,
-      "help": "Which math kernel to use for attention (the model's core computation). 'flashinfer' is fastest on supported hardware. Leave empty for automatic selection."
+      "help": "Leave blank to let SGLang choose how the model looks back at earlier text. Change this only to compare speeds or fix a compatibility problem."
     },
     {
       "key": "grammar_backend",
@@ -163,7 +163,7 @@
       "choices": [null, "xgrammar", "outlines", "llguidance", "none"],
       "category": "advanced",
       "advanced": true,
-      "help": "Backend for forcing the model to output valid JSON or matching a regex pattern. 'xgrammar' is fast. Only matters if you use structured output features."
+      "help": "If your app needs replies in a strict format such as JSON, try xgrammar. Leave blank for normal chat."
     },
     {
       "key": "load_format",
@@ -174,7 +174,7 @@
       "choices": ["auto", "pt", "safetensors", "npcache", "dummy", "gguf", "bitsandbytes", "layered"],
       "category": "advanced",
       "advanced": true,
-      "help": "How to read the model's weight files. 'auto' picks the best format available. Only change this if loading fails with a format-related error."
+      "help": "Leave on auto so SGLang can recognize the model files. If it can't read them, choose the format listed by the model's publisher."
     },
     {
       "key": "enable_multimodal",
@@ -183,7 +183,7 @@
       "type": "bool",
       "default": false,
       "category": "performance",
-      "help": "Usually leave this off: SGLang detects whether a model supports images or audio. Turning it on forces multimodal processing. Off does not force text-only mode."
+      "help": "Leave off to let SGLang detect image and audio support. Turn on only if it misses those features. Off still allows images and audio on supported models."
     },
     {
       "key": "disable_radix_cache",
@@ -193,7 +193,7 @@
       "default": false,
       "category": "advanced",
       "advanced": true,
-      "help": "Turn off SGLang's prompt-prefix cache if it causes a model-specific problem. Leaving it enabled makes repeated prompts and long shared instructions faster."
+      "help": "Leave off so SGLang can reuse work when chats start with the same text. Turn on only to troubleshoot problems with repeated prompts."
     },
     {
       "key": "served_model_name",
@@ -202,7 +202,7 @@
       "type": "string",
       "default": null,
       "category": "api",
-      "help": "A friendly name apps will see instead of the long repository path. Optional."
+      "help": "Give apps a short name to request, such as my-chat. Leave blank to use the model's usual name."
     },
     {
       "key": "device_ids",
@@ -211,7 +211,7 @@
       "type": "string",
       "default": null,
       "category": "essential",
-      "help": "Comma-separated GPU numbers (e.g. '0,1' for both, '1' for just the second card). Useful to keep your monitor's GPU free. Leave empty to use all GPUs.",
+      "help": "Enter GPU numbers from nvidia-smi, separated by commas. Use 0,1 for the first two cards or 1 for just the second. Leave blank to keep all available cards visible.",
       "env_var": "CUDA_VISIBLE_DEVICES"
     },
     {
@@ -222,7 +222,7 @@
       "default": null,
       "category": "api",
       "secret": true,
-      "help": "Needed only for gated models (like Llama) that require accepting a license on huggingface.co first. Create one at huggingface.co/settings/tokens.",
+      "help": "For models that require permission, request access on Hugging Face first. Use a read token from huggingface.co/settings/tokens or leave blank to use Settings.",
       "env_var": "HF_TOKEN"
     },
     {
@@ -233,7 +233,26 @@
       "default": null,
       "category": "advanced",
       "advanced": true,
-      "help": "Any additional SGLang command-line flags, exactly as you'd type them in a terminal. For experts; the app passes them through unchanged."
+      "help": "Enter extra SGLang options as you would in a terminal. They can override settings and change memory use. Never enter keys or tokens here. SGLang can log them."
+    },
+    {
+      "key": "disable_multimodal",
+      "flag": "--disable-multimodal",
+      "label": "Text-only mode (skip vision/audio)",
+      "type": "bool",
+      "default": false,
+      "category": "performance",
+      "help": "Use this for text chat with a model that also reads images or audio. It turns off media support. Older versions of SGLang may lack this option."
+    },
+    {
+      "key": "weight_loader_drop_cache_after_load",
+      "flag": "--weight-loader-drop-cache-after-load",
+      "label": "Free file cache while loading",
+      "type": "bool",
+      "default": false,
+      "category": "advanced",
+      "advanced": true,
+      "help": "Release copies of each model file from system RAM as SGLang loads it. Try this on SGLang 1.0.1 if RAM is tight. Loading again may take longer."
     }
   ]
 }

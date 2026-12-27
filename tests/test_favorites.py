@@ -178,3 +178,37 @@ def test_indirect_extra_argument_credentials_are_not_saved(client, tmp_path, mon
     srv = launched(tmp_path, monkeypatch, {'extra_args': extra, 'hf_token': 'hf_ABC123'})
     assert 'extra_args' not in srv.to_record()['config']
     assert client.post(f'/api/servers/{srv.server_id}/favorites', json={'name': 'Unsafe'}).status_code == 400
+
+
+def test_opt_in_default_requires_success_and_can_be_replaced_or_cleared(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "installed_models", lambda: [{"repo_id": "org/model", "format": "gguf"}])
+    monkeypatch.setattr(api, "get_hardware", lambda: {"engines": {}})
+    srv = launched(tmp_path, monkeypatch, {"ctx_size": 4096, "host": "0.0.0.0", "hf_token": "private"})
+    path = f"/api/servers/{srv.server_id}/favorites"
+    request = {"name": "My setup", "default_for_model": True}
+    assert client.post(path, json=request).status_code == 400
+    srv.load_status = "successful"
+    assert client.post(path, json={"name": "Manual"}).status_code == 200
+    models = "/api/models?include_fit=false"
+    assert "default_favorite" not in client.get(models).json()["models"][0]
+    first = client.post(path, json=request).json()
+    assert first["config"] == {"ctx_size": 4096, "port": 45124}
+    assert client.get(models).json()["models"][0]["default_favorite"] == first
+    second = client.post(path, json={**request, "name": "New setup"}).json()
+    stored = Settings(tmp_path).data["favorites"]
+    assert len(stored) == 3 and [f for f in stored if f.get("default_for_model")] == [second]
+    assert client.delete(f"/api/favorites/{first['id']}/default").is_success
+    assert client.get(models).json()["models"][0]["default_favorite"] == second
+    assert client.delete(f"/api/favorites/{second['id']}/default").is_success
+    assert "default_favorite" not in client.get(models).json()["models"][0]
+    assert len(Settings(tmp_path).data["favorites"]) == 3
+
+
+@pytest.mark.parametrize("config", [{"api_key": "private"}, {"extra_args": "--verbose"}, {"trust_remote_code": True}])
+def test_sensitive_settings_do_not_become_defaults(client, tmp_path, monkeypatch, config):
+    srv = launched(tmp_path, monkeypatch, config, "vllm-native")
+    srv.load_status = "successful"
+    response = client.post(f"/api/servers/{srv.server_id}/favorites",
+                           json={"name": "Test", "default_for_model": True})
+    assert response.status_code == 400
+    assert api.settings.data["favorites"] == []

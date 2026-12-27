@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from . import catalog
 from .discovery import encoder_weight_bytes
+from .engines import alternatives
 from .engines.llamacpp import pick_gguf_path, unsupported_server_options
 from .engines.mtp import _gguf, is_head
 from .engines.placement import parse_device_ids, validate
@@ -48,12 +49,27 @@ CPU_RAM_FRACTION = 0.8
 GREEN, YELLOW, RED = "green", "yellow", "red"
 _RANK = {GREEN: 0, YELLOW: 1, RED: 2}
 
-# Model-family patterns that need a reasoning parser to separate "thinking" text.
+# SGLang and vLLM spell some parser names differently.
 _REASONING_FAMILIES = [
-    (re.compile(r"qwen3", re.I), "qwen3"),
-    (re.compile(r"deepseek[-_]?r1", re.I), "deepseek_r1"),
-    (re.compile(r"gemma[-_]?4", re.I), "gemma4"),
+    (re.compile(pattern, re.I), vllm, sglang)
+    for pattern, vllm, sglang in (
+        (r"qwen[-_]?4(?!\d|exp)", "qwen4", "qwen4"),
+        (r"qwen[-_]?3(?!\d)", "qwen3", "qwen3"),
+        (r"deepseek[-_]?r1(?!\d)", "deepseek_r1", "deepseek-r1"),
+        (r"deepseek[-_]?v4[._-]?1(?!\d)", "deepseek_v41", "deepseek-v41"),
+        (r"deepseek[-_]?v4(?!\d)", "deepseek_v4", "deepseek-v4"),
+        (r"gemma[-_]?4(?!\d)", "gemma4", "gemma4"),
+        (r"step[-_]?5(?!\d)", "step5", "step5"),
+        (r"inkling[-_]?2(?!\d)", "inkling", "inkling"),
+        (r"kimi[-_]?k3(?!\d)", "kimi_k3", "kimi_k3"),
+        (r"(?:^|[/_-])ergo(?:$|[/_-])", "ergo", "ergo"),
+    )
 ]
+
+
+def _text_config(config: dict) -> dict:
+    text = config.get("text_config")
+    return {**config, **text} if isinstance(text, dict) else config
 
 
 def _kv_mb_per_token_heuristic(param_b: Optional[float]) -> float:
@@ -77,6 +93,7 @@ def estimate_kv_gb(
     dtype_bytes: float = 2.0,
 ) -> float:
     """Estimate KV-cache size. Uses the model's config.json when available."""
+    config = _text_config(config)
     layers = config.get("num_hidden_layers")
     kv_heads = config.get("num_key_value_heads") or config.get("num_attention_heads")
     head_dim = config.get("head_dim")
@@ -280,6 +297,39 @@ class _Report:
         self.flags[key] = {"level": level, "message": message}
 
 
+def _advise_parsers(engine: str, model: dict, cfg: dict, rep: _Report) -> None:
+    metadata = _text_config(model.get("config") or {})
+    names = [metadata.get("model_type"), model.get("repo_id")]
+    sglang = engine == "sglang"
+    detected = next((sg if sglang else vl for name in names if isinstance(name, str)
+                     for pattern, vl, sg in _REASONING_FAMILIES if pattern.search(name)), None)
+    chosen = cfg.get("reasoning_parser")
+    tool = cfg.get("tool_call_parser")
+    if sglang and detected == "ergo":
+        for key in ("reasoning_parser", "tool_call_parser", "quantization"):
+            if cfg.get(key):
+                rep.flag(key, YELLOW, "Leave this unset for Amazon Ergo. SGLang reads its special tokens and compression format directly.")
+        return
+    if sglang and detected == "qwen4" and not cfg.get("trust_remote_code"):
+        rep.flag("trust_remote_code", YELLOW,
+                 "Qwen4 can use the publisher's code to read text. Leave this off unless you trust that code and need the native tokenizer.")
+    if detected == "inkling" and sglang and tool not in (None, "", "auto", "inkling2"):
+        rep.flag("tool_call_parser", YELLOW, "For Inkling 2, use 'inkling2' for tools and 'inkling' for thinking.")
+    if sglang and (chosen == "auto" or (chosen == "qwen3-thinking" and detected == "qwen3")):
+        return
+    if chosen and detected and chosen != detected:
+        rep.flag("reasoning_parser", RED,
+                 f"This looks like a '{detected}' model. The '{chosen}' format can prevent startup. "
+                 f"Choose '{detected}' or clear the setting.")
+    elif chosen and not detected:
+        rep.flag("reasoning_parser", YELLOW,
+                 f"Could not confirm that this model uses '{chosen}'. Clear the setting if the server fails to start.")
+    elif detected and not chosen:
+        choice = f"'auto' or '{detected}'" if sglang else f"'{detected}'"
+        rep.flag("reasoning_parser", YELLOW,
+                 f"If thinking appears in the reply, try {choice} to send it separately. Check that your engine supports this format.")
+
+
 def _merged_config(engine: str, config: Dict[str, Any]) -> Dict[str, Any]:
     merged = catalog.defaults(engine)
     merged.update({k: v for k, v in config.items() if v is not None})
@@ -386,35 +436,13 @@ def _advise_vllm(model: Dict[str, Any], cfg: Dict[str, Any], hw: Dict[str, Any],
                  "on if the model fails at the final startup step otherwise.")
 
     # context above the model's trained limit
-    max_pos = (model.get("config") or {}).get("max_position_embeddings")
+    max_pos = _text_config(model.get("config") or {}).get("max_position_embeddings")
     if max_pos and max_len > int(max_pos):
         rep.flag("max_model_len", YELLOW,
                  f"This model was trained for a maximum of {int(max_pos):,} tokens of context. "
                  f"Asking for more usually fails at startup or degrades answers.")
 
-    # reasoning parser: suggest when empty, and hard-stop a family mismatch —
-    # a wrong parser aborts the launch instantly ("could not locate think
-    # start/end tokens in the tokenizer").
-    detected = None
-    for pattern, parser in _REASONING_FAMILIES:
-        if pattern.search(model.get("repo_id", "")):
-            detected = parser
-            break
-    chosen = cfg.get("reasoning_parser")
-    if chosen and detected and chosen != detected:
-        rep.flag("reasoning_parser", RED,
-                 f"'{chosen}' is the wrong format for this model — it looks like a '{detected}' "
-                 f"family model, and a mismatched parser makes the launch fail instantly. "
-                 f"Pick '{detected}' (or leave this empty).")
-    elif chosen and not detected:
-        rep.flag("reasoning_parser", YELLOW,
-                 f"Couldn't confirm this model uses the '{chosen}' thinking format. If the launch "
-                 f"fails immediately, clear this setting.")
-    elif detected and not chosen:
-        rep.flag("reasoning_parser", YELLOW,
-                 f"This looks like a '{detected}' family model that thinks step-by-step before "
-                 f"answering. Set the thinking-model format to '{detected}' so apps get clean "
-                 f"answers instead of raw thinking text.")
+    _advise_parsers("vllm", model, cfg, rep)
 
     # many simultaneous requests on consumer hardware
     if seqs > 32 and gpus and all(g["vram_total_mb"] <= 24 * 1024 for g in gpus):
@@ -664,16 +692,20 @@ def _advise_sglang(model: Dict[str, Any], cfg: Dict[str, Any], hw: Dict[str, Any
     gpus = _selected_gpus(hw, cfg)
     weights_gb = model["size_bytes"] / GB
 
+    if model.get("multimodal") and cfg.get("disable_multimodal"):
+        weights_gb -= encoder_weight_bytes(model["path"]) / GB
+        rep.flag("disable_multimodal", GREEN, "Text-only mode skips image and audio input. The estimate subtracts only the media files it can identify.")
+
     # Hard blockers.
     if model.get("format") == "gguf":
         rep.blockers.append(
-            "This is a GGUF file — SGLang does not load GGUF files. Switch the engine to "
-            "llama.cpp, which is built for GGUF."
+            "This launcher uses SGLang with Hugging Face model IDs. Choose llama.cpp or "
+            "ik_llama.cpp to run this local GGUF file."
         )
     if hw.get("apple_silicon"):
         rep.blockers.append(
-            "SGLang cannot use the GPU in Apple Silicon Macs. Use llama.cpp instead — it supports "
-            "Apple's Metal acceleration and will be much faster here."
+            "This launcher's SGLang setup requires NVIDIA hardware. Choose llama.cpp for "
+            "Apple's Metal acceleration on this Mac."
         )
     elif not gpus:
         rep.blockers.append(
@@ -682,7 +714,7 @@ def _advise_sglang(model: Dict[str, Any], cfg: Dict[str, Any], hw: Dict[str, Any
 
     util = float(cfg.get("mem_fraction_static", 0.88))
     tp = int(cfg.get("tensor_parallel_size", 1))
-    max_len = int(cfg.get("context_length") or (model.get("config") or {}).get("max_position_embeddings", 8192))
+    max_len = int(cfg.get("context_length") or _text_config(model.get("config") or {}).get("max_position_embeddings") or 8192)
     seqs = int(cfg.get("max_running_requests", 4))
 
     # tensor_parallel_size rules
@@ -734,37 +766,13 @@ def _advise_sglang(model: Dict[str, Any], cfg: Dict[str, Any], hw: Dict[str, Any
                  "instructions say otherwise.")
 
     # context above the model's trained limit
-    max_pos = (model.get("config") or {}).get("max_position_embeddings")
+    max_pos = _text_config(model.get("config") or {}).get("max_position_embeddings")
     if max_pos and cfg.get("context_length") and int(cfg["context_length"]) > int(max_pos):
         rep.flag("context_length", YELLOW,
                  f"This model was trained for a maximum of {int(max_pos):,} tokens of context. "
                  f"Asking for more usually fails at startup or degrades answers.")
 
-    # reasoning parser: suggest when empty, hard-stop on family mismatch
-    # SGLang uses hyphenated names (deepseek-r1) while vLLM uses underscores (deepseek_r1).
-    # Normalize to underscore for comparison; display in engine-native format.
-    detected = None
-    for pattern, parser in _REASONING_FAMILIES:
-        if pattern.search(model.get("repo_id", "")):
-            detected = parser
-            break
-    chosen = cfg.get("reasoning_parser")
-    chosen_norm = chosen.replace("-", "_") if chosen else None
-    display_detected = (detected or "").replace("_", "-") if detected else None
-    if chosen and chosen != "auto" and detected and chosen_norm != detected:
-        rep.flag("reasoning_parser", RED,
-                 f"'{chosen}' is the wrong format for this model — it looks like a '{display_detected or detected}' "
-                 f"family model, and a mismatched parser makes the launch fail instantly. "
-                 f"Pick '{display_detected or detected}' (or leave this empty).")
-    elif chosen and chosen != "auto" and not detected:
-        rep.flag("reasoning_parser", YELLOW,
-                 f"Couldn't confirm this model uses the '{chosen}' thinking format. If the launch "
-                 f"fails immediately, clear this setting.")
-    elif detected and not chosen:
-        rep.flag("reasoning_parser", YELLOW,
-                 f"This looks like a '{display_detected or detected}' family model that thinks step-by-step before "
-                 f"answering. Set the thinking-model format to '{display_detected or detected}' or 'auto' so apps get clean "
-                 f"answers instead of raw thinking text.")
+    _advise_parsers("sglang", model, cfg, rep)
 
     # many simultaneous requests on consumer hardware
     if seqs > 32 and gpus and all(g["vram_total_mb"] <= 24 * 1024 for g in gpus):
@@ -855,7 +863,7 @@ def _advise_tgi(model: Dict[str, Any], cfg: Dict[str, Any], hw: Dict[str, Any], 
     if shards > len(gpus) and gpus:
         rep.flag("num_shard", RED, f"Only {len(gpus)} GPU(s) are available. Use {len(gpus)} shards or fewer.")
         rep.blockers.append("TGI cannot use more GPU shards than visible GPUs.")
-    context = int(cfg.get("max_total_tokens") or min((model.get("config") or {}).get("max_position_embeddings") or 8192, 8192))
+    context = int(cfg.get("max_total_tokens") or min(_text_config(model.get("config") or {}).get("max_position_embeddings") or 8192, 8192))
     input_limit = cfg.get("max_input_tokens")
     if input_limit is not None and int(input_limit) >= context:
         rep.flag("max_input_tokens", RED, "Prompt limit must be below total tokens so there is room for a reply.")
@@ -886,11 +894,19 @@ def advise(engine: str, model: Dict[str, Any], config: Dict[str, Any], hw: Dict[
     """Rate a launch configuration. Returns overall fit, memory budget, per-flag ratings."""
     validate(engine, config, hw.get("numa"))
     cfg = _merged_config(engine, config)
-    if engine in catalog.GGUF_ENGINES and config.get("parallel") is None:
-        # The launcher sends only settings the user set; llama-server then opens its
-        # own default number of slots, not the catalog's displayed 1.
-        cfg["parallel"] = None
     rep = _Report()
+
+    if engine in alternatives.ENGINES:
+        note = {"strata": "Use a trusted Strata run config from Settings.",
+                "ninfer": "Use a .ninfer model and supported hardware such as an RTX 5090 or DGX Spark.",
+                "tensorfold": "Use a supported local folder with config.json and safetensors weights."}[engine]
+        expected = "safetensors" if engine == "tensorfold" else engine
+        compatible = model.get("format") == expected
+        overall = {"level": YELLOW if compatible else RED,
+                   "headline": "Memory use is unknown. Check the server log as it loads." if compatible else note,
+                   "details": [note, "Only apps on this computer can connect."] if compatible else []}
+        return {"overall": overall, "budget": {"fit_unknown": True, "pct": None}, "flags": {},
+                "engine": engine, "effective_config": cfg}
 
     if engine == "vllm":
         budget = _advise_vllm(model, cfg, hw, rep)
@@ -900,6 +916,9 @@ def advise(engine: str, model: Dict[str, Any], config: Dict[str, Any], hw: Dict[
             rep.flag(key, RED, message)
             rep.blockers.append(message)
         budget = _advise_llamacpp(model, cfg, hw, rep)
+        if engine == "llamacpp" and cfg.get("reasoning") != "off" and re.search(
+                r"lfm3[-_]omni", model.get("repo_id", ""), re.I):
+            rep.flag("reasoning", YELLOW, "LFM3-Omni was trained for direct answers. Choose off so it starts each reply in the expected format.")
     elif engine == "sglang":
         budget = _advise_sglang(model, cfg, hw, rep)
     elif engine == "tgi":
@@ -975,17 +994,12 @@ def advise(engine: str, model: Dict[str, Any], config: Dict[str, Any], hw: Dict[
         if rep.min_level and _RANK[rep.min_level] > _RANK[level]:
             level = rep.min_level
         details = list(rep.details)
-        # When a vision model is tight or over budget and text-only isn't on yet,
-        # point to it as the first thing to try — it's the biggest lever here.
-        # SGLang's unset enable-multimodal leaves auto-detection in place.
-        if engine == "vllm":
-            is_text_only = bool(cfg.get("language_model_only"))
-        elif engine == "llamacpp":
-            is_text_only = bool(cfg.get("no_mmproj"))
-        else:
-            is_text_only = True
-        if (engine in ("vllm", "llamacpp") and level in (YELLOW, RED) and model.get("multimodal")
-                and not is_text_only):
+        # Respect an explicit choice to keep SGLang's image support enabled.
+        suggest_text_only = (
+            (engine == "vllm" and not cfg.get("language_model_only"))
+            or (engine == "sglang" and not (cfg.get("disable_multimodal") or cfg.get("enable_multimodal")))
+        )
+        if suggest_text_only and level in (YELLOW, RED) and model.get("multimodal"):
             details.insert(0,
                 "This is a vision/audio model. If you only need text, turn on Text-only "
                 "mode (below) — it skips the image/audio encoder and often frees enough "
@@ -1038,7 +1052,7 @@ def _max_context_that_fits(engine: str, model: Dict[str, Any], hw: Dict[str, Any
             best = length
         else:
             break
-    max_pos = (model.get("config") or {}).get("max_position_embeddings")
+    max_pos = _text_config(model.get("config") or {}).get("max_position_embeddings")
     if max_pos:
         best = min(best, int(max_pos))
     return best
@@ -1049,6 +1063,9 @@ def presets(engine: str, model: Dict[str, Any], hw: Dict[str, Any]) -> List[Dict
     gpus = hw.get("gpus") or []
     out: List[Dict[str, Any]] = []
 
+    if engine in alternatives.ENGINES:
+        return [{"name": "Engine defaults", "config": catalog.defaults(engine),
+                 "description": "Start with the engine's own settings."}]
     if engine == "vllm":
         tp = max(len(gpus), 1)
         safe = {"tensor_parallel_size": tp, "gpu_memory_utilization": 0.85,
@@ -1113,8 +1130,8 @@ def presets(engine: str, model: Dict[str, Any], hw: Dict[str, Any]) -> List[Dict
         out.append({"name": "4K context", "config": {"max_seq_len": 4096},
                     "description": "Start with a 4,096-token window."})
     elif engine == "ikllama":
-        out.append({"name": "Layer split", "config": {"ctx_size": 8192, "split_mode": "layer"},
-                    "description": "Use whole-layer placement and an 8,192-token window."})
+        out.append({"name": "8K context", "config": {"ctx_size": 8192},
+                    "description": "Start with an 8,192-token window and let the engine place layers."})
     else:
         out.append({"name": "Safe (recommended)", "config": {
             "ctx_size": 8192, "flash_attn": "auto", "jinja": True},

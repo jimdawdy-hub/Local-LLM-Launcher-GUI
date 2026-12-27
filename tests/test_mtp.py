@@ -224,7 +224,8 @@ def test_help_and_version_probe_real_output_formats(tmp_path, monkeypatch):
     binary.write_text('x')
     hardware._llama_capabilities_cached.cache_clear()
     assert hardware.llama_capabilities(str(binary)) == {'load_mode': False, 'mtp': True, 'build': 11235,
-        'server_options': {'system_prompt': False, 'system_prompt_file': False, 'color': False}}
+        'server_options': {'system_prompt': False, 'system_prompt_file': False, 'color': False,
+                           'no_chat_input_special': False}}
     outputs['--help'] = ('--spec-type none,draft-simple,draft-eagle3,ngram-simple\n', '')
     outputs['--version'] = ('', 'version: 9131 (634275f)\n')
     binary.write_text('older')
@@ -244,6 +245,16 @@ def test_embedded_mtp_layers_enable_draft_mtp(tmp_path):
     result = mtp.llamacpp(gguf_model(path), ON, NEW)
     assert result['level'] == 'green'
     assert result['args'] == ['--spec-type', 'draft-mtp', '--spec-draft-n-max', '1']
+
+
+@pytest.mark.parametrize("arch,since", [
+    ("qwen4exp", 11330), ("glm5-next", 11474), ("mellum", 11695), ("xing4_0", 12156),
+])
+def test_new_gguf_families_require_a_build_with_mtp(tmp_path, arch, since):
+    path = write_gguf(tmp_path / "model.gguf", arch)
+    result = mtp.llamacpp(gguf_model(path), ON, {"mtp": True, "build": since - 1})
+    assert result["level"] == "red" and str(since) in result["message"]
+    assert mtp.llamacpp(gguf_model(path), ON, {"mtp": True, "build": since})["level"] == "green"
 
 
 def test_draft_ahead_count_is_adjustable(tmp_path):
@@ -292,8 +303,24 @@ def test_llama_refuses_with_update_advice(tmp_path, capabilities, arch, expected
 
 
 def test_newer_build_than_checked_is_only_a_warning(tmp_path):
-    result = mtp.llamacpp(gguf_model(write_gguf(tmp_path / 'm.gguf', 'glm4')), ON, {"mtp": True, "build": 12000})
+    result = mtp.llamacpp(gguf_model(write_gguf(tmp_path / 'm.gguf', 'glm4')), ON, {"mtp": True, "build": 13369})
     assert result['level'] == 'yellow' and result['args'][:2] == ['--spec-type', 'draft-mtp']
+
+
+@pytest.mark.parametrize('arch, hint', [('deepseek41', 'draft-dspark'), ('hy_v4_flash', 'HY V4 Flash')])
+def test_stable_llama_explains_models_without_an_mtp_graph(tmp_path, arch, hint):
+    main = write_gguf(tmp_path / 'model.gguf', arch, nextn=None)
+    result = mtp.llamacpp(gguf_model(main), ON, {"mtp": True, "build": 13368})
+    assert result['level'] == 'red' and hint in result['message']
+    assert result['args'] == []
+
+
+def test_separate_draft_file_cannot_replace_main_model(tmp_path):
+    draft = write_gguf(tmp_path / 'dspark-Test.gguf', 'dflash')
+    main = write_gguf(tmp_path / 'model.gguf', 'deepseek41')
+    assert llamacpp.pick_gguf_path(gguf_model(draft, main), {}) == main
+    with pytest.raises(ValueError, match="main model"):
+        llamacpp.pick_gguf_path(gguf_model(draft, main), {"gguf_file": "dspark-Test.gguf"})
 
 
 def test_llama_model_without_mtp_layers_is_refused(tmp_path):

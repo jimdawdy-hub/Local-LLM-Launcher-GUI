@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from huggingface_hub import HfApi, hf_hub_download, snapshot_download
 from huggingface_hub.utils import filter_repo_objects
 
-from .discovery import DEFAULT_HF_HUB, _GGUF_SHARD_RE, guess_gguf_quant
+from .discovery import DEFAULT_HF_HUB, _GGUF_SHARD_RE, gguf_companion, guess_gguf_quant
 
 _SNAPSHOT_IGNORE = ["*.gguf", "original/*", "*.pth"]
 MAX_CONCURRENT_DOWNLOADS = 3
@@ -50,13 +50,13 @@ def repo_files(repo_id: str, token: Optional[str] = None) -> Dict[str, Any]:
         if s.rfilename.endswith(".safetensors"):
             total_weight_bytes += size
         if s.rfilename.endswith(".gguf"):
-            gguf.append({**entry, "quant": guess_gguf_quant(s.rfilename)})
+            gguf.append({**entry, "quant": guess_gguf_quant(s.rfilename), "companion": gguf_companion(s.rfilename)})
     return {
         "repo_id": repo_id,
         "revision": getattr(info, "sha", None),
         "gated": bool(getattr(info, "gated", False)),
         "files": files,
-        "gguf_files": sorted(_gguf_choices(repo_id, gguf, files), key=lambda f: f["size_bytes"]),
+        "gguf_files": sorted(_gguf_choices(repo_id, gguf, files), key=lambda f: (bool(f["companion"]), f["size_bytes"])),
         "safetensors_total_bytes": total_weight_bytes,
         "is_gguf": len(gguf) > 0,
     }

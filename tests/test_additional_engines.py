@@ -128,6 +128,73 @@ printf '%s\n' '  --host HOST' '  --port PORT' '  --runtime-only VALUE'
     assert "--runtime-only" not in {item["flag"] for item in docker["upstream_flags"]}
 
 
+def test_sglang_picker_excludes_managed_arguments_and_marks_sensitive_options():
+    client = TestClient(create_app(), base_url="http://127.0.0.1")
+    body = client.get("/api/catalog/sglang").json()
+    options = {item["flag"]: item for item in body["upstream_flags"]}
+    assert "--disable-prefill-cuda-graph" in options
+    assert options["--tool-server"]["manual"]
+    assert not {"--host", "--port", "--model-path", "--api-key", "--admin-api-key",
+                "--ssl-keyfile-password", "--disable-multimodal"} & options.keys()
+
+
+def test_current_engine_controls_only_emit_on_request():
+    from local_llm_launcher.engines._args import build_args_and_env
+
+    for engine, config, expected in [
+        ("llamacpp", {"no_chat_input_special": True}, ["--no-chat-input-special"]),
+        ("llamacpp", {"jinja": False}, ["--no-jinja"]),
+        ("ikllama", {"mtmd_flash_attn": "off", "color": True, "moe_cache_mib": 512},
+         ["--mtmd-flash-attn", "off", "--color", "--moe-cache-mib", "512"]),
+        ("vllm", {"release_weight_page_cache": True, "attention_backend": "CAKE"},
+         ["--release-weight-page-cache", "--attention-backend", "CAKE"]),
+        ("sglang", {"disable_multimodal": True, "weight_loader_drop_cache_after_load": True},
+         ["--disable-multimodal", "--weight-loader-drop-cache-after-load"]),
+        ("exllamav3", {"sparse_kv_sysmem_layers": 4}, ["--sparse-kv-sysmem-layers", "4"]),
+        ("tgi", {"max_batch_prefill_tokens": 4096}, ["--max-batch-prefill-tokens", "4096"]),
+    ]:
+        assert build_args_and_env(engine, {})[0] == []
+        assert build_args_and_env(engine, config)[0] == expected
+
+
+def test_unavailable_chat_toggle_in_a_saved_setup_can_be_detected(ik_server, monkeypatch):
+    from local_llm_launcher.engines import llamacpp
+
+    monkeypatch.setattr(api, "get_hardware", lambda: {"engines": {"llamacpp_path": str(ik_server)}})
+    flags = {entry["key"]: entry for entry in api.api_catalog("llamacpp")["flags"]}
+    assert not flags["no_chat_input_special"]["available"]
+    with pytest.raises(ValueError, match="--no-chat-input-special"):
+        llamacpp.build({"path": "test.gguf"}, {"no_chat_input_special": True}, str(ik_server))
+    assert "--no-chat-input-special" not in llamacpp.build(
+        {"path": "test.gguf"}, {"no_chat_input_special": False}, str(ik_server))["argv"]
+
+
+def test_pasted_control_tokens_require_jinja():
+    from local_llm_launcher.engines import llamacpp
+
+    with pytest.raises(ValueError, match="chat template"):
+        llamacpp.build({"path": "test.gguf"}, {"no_chat_input_special": True, "jinja": False})
+
+
+def test_removed_switches_are_not_offered_as_raw_flags():
+    help_text = "--draft, --draft-max N    the argument has been removed. use --spec-draft-n-max"
+    assert not cli_options.parse_help(help_text)
+    assert "--draft-max" not in {o["flag"] for o in cli_options.reference("llamacpp")["options"]}
+
+
+@pytest.mark.parametrize("legacy, current", [("glm45", "glm"), ("qwen25", "qwen")])
+def test_sglang_legacy_tool_names_still_launch(legacy, current):
+    from local_llm_launcher.engines import sglang
+
+    cfg = {"tool_call_parser": legacy, "reasoning_parser": "glm45"}
+    argv = sglang.build({"repo_id": "test"}, cfg)["argv"]
+    assert argv[argv.index("--tool-call-parser") + 1] == current
+    assert argv[argv.index("--reasoning-parser") + 1] == "glm45"
+    assert cfg["tool_call_parser"] == legacy
+    with pytest.raises(ValueError, match="multimodal"):
+        sglang.build({"repo_id": "test"}, {"enable_multimodal": True, "disable_multimodal": True})
+
+
 def test_tabbyapi_launch_binds_loopback_and_uses_local_model(tmp_path):
     checkout = tmp_path / "tabbyAPI"
     interpreter = checkout / "venv" / "bin" / "python"

@@ -49,6 +49,19 @@ def guess_gguf_quant(filename: str) -> Optional[str]:
     return m.group(1).upper() if m else None
 
 
+def gguf_companion(filename: str) -> Optional[str]:
+    """Recognize separate helper files while preserving models with embedded MTP."""
+    name = Path(filename).name.lower()
+    if "mmproj" in name:
+        return "Image projector"
+    # A main model can have an infix like -MTP-MID-HIGH in its name.
+    prefix, sep, _ = name.partition("-")
+    if sep:
+        return {"mtp": "MTP draft", "dspark": "DSpark draft", "dflash": "DFlash draft",
+                "eagle3": "EAGLE3 draft"}.get(prefix)
+    return None
+
+
 def is_multimodal_config(config: Dict[str, Any]) -> bool:
     """Detect a vision/audio encoder from a HuggingFace config.json.
 
@@ -89,7 +102,7 @@ def _latest_snapshot(repo_dir: Path) -> Optional[Path]:
     for snap in candidates:
         files = [f for f in snap.rglob("*")
                  if f.is_file() and f.suffix.lower() in _WEIGHT_EXTS]
-        weights = [f for f in files if f.suffix.lower() == ".gguf"]
+        weights = [f for f in files if f.suffix.lower() == ".gguf" and not gguf_companion(f.name)]
         weights += _loaded_weights(snap, files)
         if any(_file_size(f) > 0 for f in weights):
             return snap
@@ -169,6 +182,7 @@ def _scan_repo(repo_dir: Path) -> Optional[LocalModel]:
                 "size_bytes": size,
                 "size_gb": round(size / (1024**3), 2),
                 "quant": guess_gguf_quant(f.name),
+                "companion": gguf_companion(f.name),
             })
         else:
             other_weights.append(f)
@@ -221,7 +235,7 @@ def scan_gguf_folder(folder: Union[str, Path]) -> List[LocalModel]:
         return []
     # Don't follow child directory symlinks into unrelated trees or loops.
     weights = {f: size for f in root.rglob("*") if f.suffix.lower() == ".gguf"
-               and "mmproj" not in f.name.lower() and f.is_file() and (size := _file_size(f))}
+               and not gguf_companion(f.name) and f.is_file() and (size := _file_size(f))}
     models: List[LocalModel] = []
     for f in sorted(weights):
         size = weights[f]
@@ -274,6 +288,27 @@ def scan_tabby_models(root: Path) -> List[LocalModel]:
                                  format="safetensors", size_bytes=size, source="folder",
                                  config=config, quant=quant, param_count_b=guess_param_count_b(directory.name),
                                  multimodal=is_multimodal_config(config)))
+    return models
+
+
+def selected_models(paths: List[str]) -> List[LocalModel]:
+    """Only explicit choices can supply a Strata profile, which can name a program."""
+    models = []
+    for name in dict.fromkeys(paths):
+        path = Path(name).expanduser().absolute()
+        if path.suffix.lower() == ".ninfer" and path.is_file():
+            engine = fmt = "ninfer"
+            size = _file_size(path) + sum(_file_size(part) for part in path.parent.glob(path.name + ".part-*"))
+        elif path.suffix.lower() == ".json" and path.is_file():
+            engine = fmt = "strata"
+            size = 0  # Profile size tells us nothing about the weights.
+        elif (path / "config.json").is_file() and (weights := list(path.glob("*.safetensors"))):
+            engine, fmt = "tensorfold", "safetensors"
+            size = sum(_file_size(w) for w in _loaded_weights(path, weights))
+        else:
+            continue
+        models.append(LocalModel(repo_id=f"{engine}/{path.name}", path=str(path), format=fmt,
+                                 size_bytes=size, source=engine))
     return models
 
 
