@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-27 · v0.7.0
 
 - Run llama-bench on one or two local GGUF files. Chart prefill, decode
   and combined speeds at matching depths, sweep hardware settings and
@@ -8,6 +8,8 @@
 - Estimate memory before download, remember a successful configuration
   on request and preview a reversible change when memory is tight.
 - Add local launch settings for Strata, NInfer and TensorFold.
+- Show a split GGUF model as one download and include all its required
+  parts. Recognize more model names when checking vLLM draft support.
 - Put everyday controls first in Launch. Search by name, flag or explanation.
   Closed groups show warning counts. The memory check stays visible on desktop.
 - Add searchable Help, larger explanations, and a reset for individual settings.

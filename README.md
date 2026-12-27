@@ -35,7 +35,18 @@ Closing Help returns you to your edits.
 [Benchmark preview](docs/images/benchmarks.png) ·
 [Engine versions and model notes](docs/research/2026-12-27-launcher-update.md)
 
-## What's new in 0.6.5
+## What's new in 0.7.0
+
+Choose a GGUF file in **Benchmarks** and select **Run benchmark**. Compare
+the speed of reading a prompt and writing a reply across settings or models.
+See [how to run a comparison](#benchmark-a-model).
+
+The download picker estimates memory before you commit to a large file.
+Launch lets you preview and undo a change to save memory. You can also
+remember a successful setup for each model. This release adds support
+for local Strata, NInfer and TensorFold installations.
+
+### Dashboard
 
 The dashboard finds model servers you started in a terminal, shows how much
 memory each GPU uses, and reports prompt and generation speeds for the last
@@ -152,8 +163,8 @@ Open a terminal (on Windows: search for "Command Prompt" or "PowerShell"; on
 Mac: search for "Terminal"; on Linux: you know where it is) and run:
 
 ```bash
-# 1. Get release 0.6.5
-git clone --branch v0.6.5 https://github.com/jimdawdy-hub/Local-LLM-Launcher-GUI
+# 1. Get release 0.7.0
+git clone --branch v0.7.0 https://github.com/jimdawdy-hub/Local-LLM-Launcher-GUI
 cd Local-LLM-Launcher-GUI
 
 # 2. (Recommended) create an isolated Python environment
@@ -168,8 +179,8 @@ local-llm-launcher
 ```
 
 You can also install the wheel in a Python environment with
-`python -m pip install local_llm_launcher_gui-0.6.5-py3-none-any.whl`.
-Download the wheel from the [0.6.5 release](https://github.com/jimdawdy-hub/Local-LLM-Launcher-GUI/releases/tag/v0.6.5).
+`python -m pip install local_llm_launcher_gui-0.7.0-py3-none-any.whl`.
+Download the wheel from the [0.7.0 release](https://github.com/jimdawdy-hub/Local-LLM-Launcher-GUI/releases/tag/v0.7.0).
 
 Your browser opens at `http://127.0.0.1:8765`. If that port is busy, the
 launcher prints the address it chose. The launcher listens on loopback.

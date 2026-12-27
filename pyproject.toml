@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-llm-launcher-gui"
-version = "0.6.5"
+version = "0.7.0"
 description = "Download, configure, run and benchmark local language models with memory estimates and plain-language guidance."
 readme = "README.md"
 license = { text = "MIT" }
