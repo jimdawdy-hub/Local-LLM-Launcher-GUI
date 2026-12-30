@@ -561,3 +561,7 @@ The launcher can retain an older downloaded model revision when an engine has
 cached only the metadata for a newer revision. A model's repository name does
 not determine its quantization format: leave **Quantization override** empty
 unless its actual configuration requires an explicit override.
+
+## Support
+
+If this launcher saved you some time wrangling vLLM or `llama.cpp` flags, you can [buy me a coffee](https://buymeacoffee.com/jimdawdy).
