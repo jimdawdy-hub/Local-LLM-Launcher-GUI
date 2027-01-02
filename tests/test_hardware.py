@@ -27,6 +27,44 @@ def test_parse_nvidia_smi_garbage_line_skipped():
     gpus = hardware.parse_nvidia_smi("not,a,gpu\n" + NVIDIA_SMI_CSV)
     assert len(gpus) == 2
 
+NVIDIA_SMI_CSV_UNIFIED = (
+    "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU), [N/A], [N/A], 12.1, 0\n"
+)
+
+
+def test_parse_nvidia_smi_keeps_gpu_with_unified_memory_na():
+    gpus = hardware.parse_nvidia_smi(NVIDIA_SMI_CSV_UNIFIED)
+    assert len(gpus) == 1
+    assert gpus[0].name.startswith("NVIDIA RTX Spark")
+    assert gpus[0].vram_total_mb == 0
+    assert gpus[0].vram_free_mb == 0
+    assert gpus[0].compute_capability == "12.1"
+
+
+def test_detect_nvidia_falls_back_to_cuda_driver_memory(monkeypatch):
+    class Result:
+        returncode = 0
+        stdout = NVIDIA_SMI_CSV_UNIFIED
+
+    monkeypatch.setattr(hardware.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(hardware.subprocess, "run", lambda *a, **k: Result())
+    monkeypatch.setattr(hardware, "_cuda_driver_memory", lambda index: (123145, 102350))
+    gpus = hardware._detect_nvidia()
+    assert len(gpus) == 1
+    assert gpus[0].vram_total_mb == 123145
+    assert gpus[0].vram_free_mb == 102350
+
+
+def test_detect_nvidia_drops_gpu_when_memory_stays_unknown(monkeypatch):
+    class Result:
+        returncode = 0
+        stdout = NVIDIA_SMI_CSV_UNIFIED
+
+    monkeypatch.setattr(hardware.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(hardware.subprocess, "run", lambda *a, **k: Result())
+    monkeypatch.setattr(hardware, "_cuda_driver_memory", lambda index: None)
+    assert hardware._detect_nvidia() == []
+
 
 def test_hardware_summary_dual_gpu():
     gpus = hardware.parse_nvidia_smi(NVIDIA_SMI_CSV)
